@@ -1,0 +1,22 @@
+# Build context for docker/Dockerfile. Keep secrets and local artefacts out of images.
+**/node_modules
+**/dist
+**/.next
+**/coverage
+**/*.tsbuildinfo
+packages/db/src/generated
+apps/web/next-env.d.ts
+
+.git
+.github
+docs
+
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+**/.DS_Store
+.idea
+.vscode

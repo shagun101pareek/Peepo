@@ -1,0 +1,45 @@
+{
+  "name": "peepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": "24.24.0"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.24.0",
+      "onFail": "download"
+    }
+  },
+  "scripts": {
+    "postinstall": "pnpm --filter @peepo/db run generate",
+    "dev": "pnpm --recursive --parallel --if-present run dev",
+    "build": "pnpm --recursive --if-present run build",
+    "lint": "eslint . --max-warnings 0 && pnpm --filter @peepo/web run lint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "pnpm --recursive --if-present run typecheck",
+    "test": "pnpm --recursive --if-present run test",
+    "test:int": "pnpm --recursive --workspace-concurrency=1 --if-present run test:int",
+    "db:generate": "pnpm --filter @peepo/db run generate",
+    "db:migrate": "pnpm --filter @peepo/db run migrate:deploy",
+    "db:migrate:dev": "pnpm --filter @peepo/db run migrate:dev",
+    "db:status": "pnpm --filter @peepo/db run migrate:status",
+    "db:drift": "pnpm --filter @peepo/db run migrate:drift"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.2.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2"
+  }
+}

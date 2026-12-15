@@ -1,0 +1,429 @@
+// Peepo: database schema. Prisma 7.10.
+// See docs/ARCHITECTURE.md §4 for the reasoning behind each entity.
+//
+// Conventions
+// - Every user-owned row carries `userId`, even when reachable through a parent,
+//   so every query can be scoped by owner without a join (authorization by construction).
+// - Timestamps are timestamptz.
+// - Provider-neutral naming (providerMessageId, syncCursor, subscriptionExpiresAt) so Outlook/IMAP
+//   can be added without a restructure; provider-specific meaning is documented per field.
+// - No email bodies are stored. Only subject, sender, snippet and the validated extraction.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum ApplicationStatus {
+  APPLIED
+  UNDER_REVIEW
+  ASSESSMENT
+  INTERVIEW
+  OFFER
+  HIRED
+  REJECTED
+  WITHDRAWN
+  ON_HOLD
+}
+
+/// Output of the AI classifier. One per email.
+enum EmailCategory {
+  APPLICATION_RECEIVED
+  ASSESSMENT_INVITATION
+  ASSESSMENT_COMPLETED
+  INTERVIEW_INVITATION
+  INTERVIEW_RESCHEDULED
+  INTERVIEW_COMPLETED
+  APPLICATION_SHORTLISTED
+  APPLICATION_REJECTED
+  OFFER_RECEIVED
+  OFFER_ACCEPTED
+  OFFER_DECLINED
+  RECRUITER_OUTREACH
+  ADDITIONAL_INFORMATION_REQUESTED
+  OTHER_RECRUITMENT
+  NOT_RELEVANT
+}
+
+/// Timeline event types: email-derived ones mirror EmailCategory; the rest are user/system actions.
+enum EventType {
+  APPLICATION_RECEIVED
+  ASSESSMENT_INVITATION
+  ASSESSMENT_COMPLETED
+  INTERVIEW_INVITATION
+  INTERVIEW_RESCHEDULED
+  INTERVIEW_COMPLETED
+  APPLICATION_SHORTLISTED
+  APPLICATION_REJECTED
+  OFFER_RECEIVED
+  OFFER_ACCEPTED
+  OFFER_DECLINED
+  RECRUITER_OUTREACH
+  ADDITIONAL_INFORMATION_REQUESTED
+  OTHER_RECRUITMENT
+  CREATED_MANUALLY
+  MANUAL_STATUS_CHANGE
+  FOLLOW_UP_COMPLETED
+  EMAIL_REASSIGNED
+  APPLICATION_MERGED
+}
+
+enum EventSource {
+  EMAIL
+  USER
+  SYSTEM
+}
+
+enum StatusSource {
+  DERIVED
+  MANUAL
+}
+
+enum ApplicationOrigin {
+  EMAIL
+  MANUAL
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  TEMPORARY
+  OTHER
+}
+
+enum ApplicationSource {
+  LINKEDIN
+  INDEED
+  COMPANY_WEBSITE
+  REFERRAL
+  RECRUITER
+  JOB_BOARD_OTHER
+  OTHER
+  UNKNOWN
+}
+
+enum MailProvider {
+  GMAIL
+}
+
+enum MailboxStatus {
+  ACTIVE
+  REAUTH_REQUIRED // refresh token revoked/expired (invalid_grant)
+  DISCONNECTED // user disconnected; tokens deleted
+  ERROR
+}
+
+enum SyncState {
+  IDLE
+  SYNCING
+  FULL_SYNC_REQUIRED // history checkpoint expired (History API 404)
+}
+
+enum EmailProcessingStatus {
+  PENDING
+  PROCESSING
+  IGNORED // filtered or classified NOT_RELEVANT
+  PROCESSED // event attached / application created / stored as unattached recruitment email
+  NEEDS_REVIEW // ambiguous match: see MatchReview
+  FAILED // permanent failure or retries exhausted
+}
+
+enum MatchReviewStatus {
+  PENDING
+  ATTACHED
+  CREATED_NEW
+  DISMISSED
+}
+
+enum ReminderStatus {
+  PENDING
+  SNOOZED
+  DONE
+  DISMISSED
+}
+
+enum ReminderReason {
+  NO_RESPONSE
+  POST_INTERVIEW
+  MANUAL
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  email             String   @unique
+  googleSubject     String   @unique // stable Google account id ("sub")
+  name              String?
+  avatarUrl         String?
+  timezone          String   @default("UTC") // IANA; used for analytics buckets and reminders
+  followUpAfterDays Int      @default(7)
+  createdAt         DateTime @default(now()) @db.Timestamptz
+  updatedAt         DateTime @updatedAt @db.Timestamptz
+
+  sessions     Session[]
+  mailboxes    MailboxConnection[]
+  emails       EmailMessage[]
+  applications Application[]
+  events       ApplicationEvent[]
+  contacts     ApplicationContact[]
+  notes        Note[]
+  reminders    FollowUpReminder[]
+  matchReviews MatchReview[]
+}
+
+/// Server-side session. The cookie holds a random token; only its SHA-256 hash is stored.
+model Session {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @db.Uuid
+  tokenHash  String   @unique
+  expiresAt  DateTime @db.Timestamptz
+  lastUsedAt DateTime @default(now()) @db.Timestamptz
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ───────────────────────────── Mailbox ─────────────────────────────
+
+model MailboxConnection {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  userId       String        @db.Uuid
+  provider     MailProvider  @default(GMAIL)
+  emailAddress String // lower-cased; Gmail push notifications identify the mailbox by this
+  status       MailboxStatus @default(ACTIVE)
+  scopes       String[]
+
+  // OAuth tokens: AES-256-GCM ciphertext (iv | tag | ciphertext). Never leave the backend.
+  refreshTokenEnc      Bytes?
+  accessTokenEnc       Bytes?
+  accessTokenExpiresAt DateTime? @db.Timestamptz
+  tokenKeyVersion      Int       @default(1) // supports key rotation
+
+  // Incremental sync. Gmail: syncCursor = historyId as a decimal string (uint64). Graph: deltaLink.
+  syncCursor            String? // last position fully processed; advanced only after rows are durable
+  syncState             SyncState @default(IDLE)
+  syncRequestedAt       DateTime? @db.Timestamptz // set by webhook/sweep; if > syncStartedAt after a run → run again
+  syncStartedAt         DateTime? @db.Timestamptz
+  syncLeaseUntil        DateTime? @db.Timestamptz // per-mailbox mutual exclusion for sync jobs
+  lastSyncedAt          DateTime? @db.Timestamptz
+  subscriptionExpiresAt DateTime? @db.Timestamptz // Gmail watch expiration (renew daily, expires ≤7d)
+
+  // Initial import (window is configurable; default BACKFILL_DAYS=60)
+  backfillDays        Int?
+  backfillFrom        DateTime? @db.Timestamptz
+  backfillCompletedAt DateTime? @db.Timestamptz
+
+  lastErrorCode  String?
+  connectedAt    DateTime  @default(now()) @db.Timestamptz
+  disconnectedAt DateTime? @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @db.Timestamptz
+
+  user   User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emails EmailMessage[]
+
+  // One Gmail account → at most one owner, otherwise a push notification is ambiguous.
+  @@unique([provider, emailAddress])
+  @@index([userId])
+  @@index([status, subscriptionExpiresAt])
+}
+
+/// One row per provider message we have seen. Its unique key is the idempotency anchor for the pipeline.
+model EmailMessage {
+  id                String @id @default(uuid(7)) @db.Uuid
+  userId            String @db.Uuid
+  mailboxId         String @db.Uuid
+  providerMessageId String // Gmail message id
+  providerThreadId  String // Gmail thread id
+
+  // Minimal metadata (populated on fetch). No body is persisted.
+  receivedAt  DateTime? @db.Timestamptz // Gmail internalDate
+  fromAddress String?
+  fromName    String?
+  toAddress   String?
+  subject     String?
+  snippet     String? // Gmail's ~200-char snippet, used in the timeline UI
+  // Metadata above is nulled when the email is IGNORED: irrelevant mail keeps only ids + status.
+  language    String? // ISO 639-1 from triage; v1 tunes for "en" only
+
+  // Processing state
+  status        EmailProcessingStatus @default(PENDING)
+  attempts      Int                   @default(0)
+  lastErrorCode String? // machine code only; never raw content or provider error bodies
+  processedAt   DateTime?             @db.Timestamptz
+
+  // Classification and extraction (Zod-validated before write)
+  category       EmailCategory?
+  confidence     Float?
+  extraction     Json? // ExtractionV1 shape; see packages/shared
+  extractorModel String?
+  promptVersion  String?
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mailbox     MailboxConnection @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  event       ApplicationEvent?
+  matchReview MatchReview?
+
+  @@unique([mailboxId, providerMessageId])
+  @@index([userId, providerThreadId])
+  @@index([userId, category])
+  @@index([status, updatedAt])
+}
+
+// ───────────────────────────── Applications ─────────────────────────────
+
+model Application {
+  id                 String            @id @default(uuid(7)) @db.Uuid
+  userId             String            @db.Uuid
+  origin             ApplicationOrigin
+  companyName        String
+  companyNormalized  String // matching key: lower-cased, legal suffixes stripped
+  jobTitle           String? // null = "Role unknown" (needsReview)
+  jobTitleNormalized String?
+  jobReqId           String?
+  location           String?
+  employmentType     EmploymentType?
+  source             ApplicationSource @default(UNKNOWN)
+  applicationUrl     String?
+  salaryText         String? // as written in the email; not parsed
+
+  // Derived from events (recomputed in the same transaction as any event change)
+  status           ApplicationStatus @default(APPLIED)
+  statusSource     StatusSource      @default(DERIVED)
+  appliedAt        DateTime?         @db.Timestamptz
+  firstResponseAt  DateTime?         @db.Timestamptz // first company-initiated event after applying
+  lastActivityAt   DateTime?         @db.Timestamptz
+  reachedInterview Boolean           @default(false) // "ever reached" flags for analytics
+  reachedOffer     Boolean           @default(false)
+  nextAction       String?
+  nextActionAt     DateTime?         @db.Timestamptz
+
+  needsReview  Boolean   @default(false)
+  archivedAt   DateTime? @db.Timestamptz
+  mergedIntoId String?   @db.Uuid // set when merged; excluded from lists and analytics
+  createdAt    DateTime  @default(now()) @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @db.Timestamptz
+
+  user       User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mergedInto Application?         @relation("Merge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom Application[]        @relation("Merge")
+  events     ApplicationEvent[]
+  contacts   ApplicationContact[]
+  notes      Note[]
+  reminders  FollowUpReminder[]
+
+  @@index([userId, status])
+  @@index([userId, companyNormalized])
+  @@index([userId, jobReqId])
+  @@index([userId, appliedAt])
+  @@index([userId, lastActivityAt])
+}
+
+/// Append-only timeline entry. Content fields are never updated. The only permitted
+/// mutations are `applicationId` (correction via reassign or merge, recorded as its own
+/// event) and `voidedAt`.
+model ApplicationEvent {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  userId         String             @db.Uuid
+  applicationId  String             @db.Uuid
+  type           EventType
+  source         EventSource
+  statusEffect   ApplicationStatus? // status this event implies, if any
+  occurredAt     DateTime           @db.Timestamptz // email date, or user action time
+  emailMessageId String?            @unique @db.Uuid // one event per email ⇒ idempotent attach
+  details        Json? // interview time/format, assessment deadline, next steps, …
+  note           String?
+  voidedAt       DateTime?          @db.Timestamptz
+  createdAt      DateTime           @default(now()) @db.Timestamptz
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application  Application   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  emailMessage EmailMessage? @relation(fields: [emailMessageId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, occurredAt])
+  @@index([userId, occurredAt])
+}
+
+model ApplicationContact {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  userId        String   @db.Uuid
+  applicationId String   @db.Uuid
+  name          String?
+  email         String?
+  role          String? // "Recruiter", "Hiring manager", …
+  createdAt     DateTime @default(now()) @db.Timestamptz
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@unique([applicationId, email])
+  @@index([userId, email])
+}
+
+model Note {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  userId        String   @db.Uuid
+  applicationId String   @db.Uuid
+  body          String
+  createdAt     DateTime @default(now()) @db.Timestamptz
+  updatedAt     DateTime @updatedAt @db.Timestamptz
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+}
+
+model FollowUpReminder {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  userId        String         @db.Uuid
+  applicationId String         @db.Uuid
+  reason        ReminderReason
+  status        ReminderStatus @default(PENDING)
+  dueAt         DateTime       @db.Timestamptz
+  snoozedUntil  DateTime?      @db.Timestamptz
+  completedAt   DateTime?      @db.Timestamptz
+  note          String?
+  createdAt     DateTime       @default(now()) @db.Timestamptz
+  updatedAt     DateTime       @updatedAt @db.Timestamptz
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, dueAt])
+  @@index([applicationId, status])
+}
+
+/// Created when the matcher cannot decide. The email's event is held here until the user resolves it.
+model MatchReview {
+  id                    String            @id @default(uuid(7)) @db.Uuid
+  userId                String            @db.Uuid
+  emailMessageId        String            @unique @db.Uuid
+  candidates            Json // [{ applicationId, score, reasons[] }]
+  status                MatchReviewStatus @default(PENDING)
+  resolvedApplicationId String?           @db.Uuid
+  createdAt             DateTime          @default(now()) @db.Timestamptz
+  resolvedAt            DateTime?         @db.Timestamptz
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emailMessage EmailMessage @relation(fields: [emailMessageId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}

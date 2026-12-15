@@ -1,0 +1,46 @@
+# Local Postgres + Redis in containers: an alternative to the Homebrew services described in the
+# README, and what CI uses for the image start-up check. Run one or the other, not both: they
+# use the same ports.
+#
+#   docker compose -f docker/docker-compose.yml up -d --wait
+#
+# Ports are bound to 127.0.0.1 only. Postgres uses trust auth so the passwordless URLs in
+# .env.example work unchanged; that is acceptable only because nothing outside this machine
+# can reach it. Never reuse this file for a shared or deployed environment.
+name: peepo
+
+services:
+  postgres:
+    image: postgres:17.10-bookworm
+    environment:
+      POSTGRES_USER: peepo
+      POSTGRES_DB: peepo
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U peepo -d peepo']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:8.12.2-alpine
+    # BullMQ requires that Redis never evicts keys.
+    command: ['redis-server', '--maxmemory-policy', 'noeviction', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
+  redis-data:

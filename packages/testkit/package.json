@@ -1,0 +1,15 @@
+{
+  "name": "@peepo/testkit",
+  "private": true,
+  "type": "module",
+  "description": "Test-only helpers shared by the apps' test suites. Never a production dependency.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@peepo/core": "workspace:*"
+  }
+}

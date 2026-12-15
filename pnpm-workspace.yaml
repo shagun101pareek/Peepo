@@ -1,0 +1,20 @@
+packages:
+  - apps/*
+  - packages/*
+
+saveExact: true
+engineStrict: true
+allowBuilds:
+  '@prisma/engines': true
+  esbuild: true
+  msgpackr-extract: false
+  prisma: true
+minimumReleaseAgeExclude:
+  - '@types/react@19.3.4'
+  - tw-animate-css@1.5.0
+
+# Security overrides. Each entry: advisory, reason, and when to remove it.
+overrides:
+  # GHSA-7589-6fvf-x4pw (high, ReDoS in effect <=3.22.0). prisma@7.10.1 pins effect@3.20.0 via
+  # @prisma/config. Same major, patched release. Remove when Prisma ships a fixed pin.
+  '@prisma/config>effect': 3.22.6

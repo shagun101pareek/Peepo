@@ -1,0 +1,184 @@
+# Continuous integration (docs/phases/PHASE-1.md §1.10).
+# Every third-party action is pinned to a full commit SHA; the comment names the release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CHECKPOINT_DISABLE: '1'
+  PRISMA_HIDE_UPDATE_MESSAGE: '1'
+  NEXT_TELEMETRY_DISABLED: '1'
+  # Rewrite target for the web build and typegen. Loopback, so plain http is accepted.
+  API_ORIGIN: http://localhost:4000
+
+jobs:
+  checks:
+    name: Lint, typecheck, unit tests, audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - name: Toolchain matches the pins (D4)
+        run: |
+          test "$(node --version)" = "v$(cat .node-version)"
+          test "$(pnpm --version)" = "$(node -p "require('./package.json').packageManager.split('@')[1]")"
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Web production build
+        run: pnpm --filter @peepo/web build
+      - name: Dependency audit (production dependencies, high and critical)
+        run: pnpm audit --prod --audit-level=high
+
+  integration:
+    name: Integration tests, migrations, drift
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.10-bookworm
+        env:
+          POSTGRES_USER: peepo
+          POSTGRES_DB: peepo_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U peepo -d peepo_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:8.12.2-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgresql://peepo@localhost:5432/peepo_test
+      TEST_DATABASE_URL: postgresql://peepo@localhost:5432/peepo_test
+      TEST_REDIS_URL: redis://localhost:6379/1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - name: Redis never evicts keys (BullMQ requirement)
+        # Service containers cannot take a command line, so set and then assert the policy.
+        run: |
+          docker exec ${{ job.services.redis.id }} redis-cli config set maxmemory-policy noeviction
+          test "$(docker exec ${{ job.services.redis.id }} redis-cli config get maxmemory-policy | tail -1)" = noeviction
+      - name: Apply migrations to an empty database
+        run: pnpm db:migrate
+      - name: Drift check (migrations vs schema)
+        run: pnpm db:drift
+      - run: pnpm test:int
+
+  docker:
+    name: Docker images and start-up check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build api image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: api
+          tags: peepo-api:ci
+          build-args: GIT_COMMIT=${{ github.sha }}
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build worker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: worker
+          tags: peepo-worker:ci
+          build-args: GIT_COMMIT=${{ github.sha }}
+          load: true
+          cache-from: type=gha
+      - name: Images run as a non-root user
+        run: |
+          test "$(docker image inspect peepo-api:ci --format '{{.Config.User}}')" = node
+          test "$(docker image inspect peepo-worker:ci --format '{{.Config.User}}')" = node
+      - name: Start Postgres and Redis (compose)
+        run: docker compose -f docker/docker-compose.yml up -d --wait
+      - name: Migrate (as Railway's pre-deploy command will)
+        run: >-
+          docker run --rm --network peepo_default
+          -e DATABASE_URL=postgresql://peepo@postgres:5432/peepo
+          peepo-api:ci
+          node_modules/.bin/prisma migrate deploy --config node_modules/@peepo/db/prisma.config.ts
+      - name: Start api and worker
+        run: |
+          common="--network peepo_default -e NODE_ENV=production -e DATABASE_URL=postgresql://peepo@postgres:5432/peepo -e REDIS_URL=redis://redis:6379/0"
+          docker run -d --name api $common -p 4000:4000 \
+            -e APP_ORIGIN=https://app.example.com -e COOKIE_SECURE=true peepo-api:ci
+          docker run -d --name worker $common peepo-worker:ci
+      - name: api reports ready
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:4000/health/ready; then break; fi
+            sleep 1
+          done
+          curl -fsS http://localhost:4000/health/ready
+          curl -fsS http://localhost:4000/api/v1/meta | grep -q '"commit":"${{ github.sha }}"'
+      - name: worker reports a clean start
+        run: |
+          for i in $(seq 1 30); do
+            if docker logs worker 2>&1 | grep -q '"msg":"worker started"'; then break; fi
+            sleep 1
+          done
+          docker logs worker 2>&1 | grep -q '"msg":"worker started"'
+      - name: Both shut down cleanly on SIGTERM
+        run: |
+          docker stop --time 30 api worker
+          for c in api worker; do
+            test "$(docker inspect $c --format '{{.State.ExitCode}}')" = 0
+            docker logs $c 2>&1 | grep '"msg":"shutdown complete"' | grep -q '"clean":true'
+          done
+      - name: Container logs
+        if: always()
+        run: |
+          docker logs api || true
+          docker logs worker || true
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan the full history, not only the last commit
+      - name: gitleaks
+        # The CLI from its official image, pinned by version. (gitleaks-action needs a licence
+        # key for organisation accounts; the CLI does not.)
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo
+          zricethezav/gitleaks:v8.30.1
+          git --redact --verbose --exit-code 1 .
