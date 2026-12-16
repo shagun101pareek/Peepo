@@ -44,3 +44,24 @@ export async function getJson<S extends z.ZodType>(
     throw new ApiError('BAD_RESPONSE', res.status, 'Response did not match the contract');
   return parsed.data;
 }
+
+/** POST or DELETE with no response body. The browser sends the session cookie and the Origin header. */
+export async function sendEmpty(path: `/api/${string}`, method: 'POST' | 'DELETE'): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new ApiError('NETWORK_ERROR', 0, 'Could not reach the server');
+  }
+  if (res.status === 204) return;
+  const body: unknown = await res.json().catch(() => undefined);
+  const envelope = ErrorEnvelope.safeParse(body);
+  if (envelope.success) {
+    throw new ApiError(envelope.data.error.code, res.status, envelope.data.error.message);
+  }
+  throw new ApiError('BAD_RESPONSE', res.status, `Unexpected ${String(res.status)} response`);
+}

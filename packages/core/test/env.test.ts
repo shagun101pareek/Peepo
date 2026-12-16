@@ -1,7 +1,22 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ConfigError, apiEnvSchema, loadEnv, workerEnvSchema } from '../src/index.ts';
+import {
+  ConfigError,
+  DEV_GOOGLE_CLIENT_ID,
+  DEV_GOOGLE_CLIENT_SECRET,
+  DEV_OAUTH_COOKIE_SECRET,
+  DEV_TOKEN_ENC_KEY_V1,
+  apiEnvSchema,
+  loadEnv,
+  workerEnvSchema,
+} from '../src/index.ts';
 
 const SECRET_DB = 'postgresql://user:sup3r-secret@db.internal:5432/peepo';
+
+/** 32 identical bytes, standard base64. Low entropy, and not one of the published placeholders. */
+function keyOf(byte: number): string {
+  return Buffer.alloc(32, byte).toString('base64');
+}
 
 const validDev = {
   NODE_ENV: 'development',
@@ -9,6 +24,17 @@ const validDev = {
   REDIS_URL: 'redis://localhost:6379',
   APP_ORIGIN: 'http://localhost:3000',
   COOKIE_SECURE: 'false',
+  GOOGLE_CLIENT_ID: DEV_GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET: DEV_GOOGLE_CLIENT_SECRET,
+  TOKEN_ENC_KEY_V1: DEV_TOKEN_ENC_KEY_V1,
+  OAUTH_COOKIE_SECRET: DEV_OAUTH_COOKIE_SECRET,
+};
+
+const productionSecrets = {
+  TOKEN_ENC_KEY_V1: keyOf(0x33),
+  OAUTH_COOKIE_SECRET: keyOf(0x44),
+  GOOGLE_CLIENT_ID: 'prod-client-id',
+  GOOGLE_CLIENT_SECRET: 'prod-client-secret',
 };
 
 function problemsOf(fn: () => unknown): string[] {
@@ -28,6 +54,8 @@ describe('api env', () => {
     expect(env.TRUST_PROXY_HOPS).toBe(0);
     expect(env.COOKIE_SECURE).toBe(false);
     expect(env.LOG_LEVEL).toBe('info');
+    expect(env.TOKEN_ENC_CURRENT_VERSION).toBe(1);
+    expect(env.TOKEN_ENC_KEY_V2).toBeUndefined();
   });
 
   it('parses "false" as false (not truthy-string coercion)', () => {
@@ -44,8 +72,19 @@ describe('api env', () => {
     const problems = problemsOf(() => loadEnv(apiEnvSchema, { NODE_ENV: 'development' }));
     const names = problems.map((p) => p.split(':')[0]);
     expect(names).toEqual(
-      expect.arrayContaining(['DATABASE_URL', 'REDIS_URL', 'APP_ORIGIN', 'COOKIE_SECURE']),
+      expect.arrayContaining([
+        'DATABASE_URL',
+        'REDIS_URL',
+        'APP_ORIGIN',
+        'COOKIE_SECURE',
+        'GOOGLE_CLIENT_ID',
+        'GOOGLE_CLIENT_SECRET',
+        'TOKEN_ENC_KEY_V1',
+        'OAUTH_COOKIE_SECRET',
+      ]),
     );
+    expect(names).not.toContain('TOKEN_ENC_KEY_V2');
+    expect(names).not.toContain('TOKEN_ENC_CURRENT_VERSION');
   });
 
   it('treats empty strings as unset', () => {
@@ -85,12 +124,67 @@ describe('api env', () => {
     }
   });
 
+  describe('auth material', () => {
+    it('rejects a key that is not 32 bytes of standard base64, without echoing it', () => {
+      const problems = problemsOf(() =>
+        loadEnv(apiEnvSchema, { ...validDev, TOKEN_ENC_KEY_V1: 'not-a-key-SUPERSECRETVALUE' }),
+      );
+      expect(problems).toEqual(['TOKEN_ENC_KEY_V1: must be 32 bytes, standard base64']);
+      expect(problems.join('\n')).not.toContain('SUPERSECRETVALUE');
+    });
+
+    it('rejects the all-zero key', () => {
+      expect(
+        problemsOf(() => loadEnv(apiEnvSchema, { ...validDev, OAUTH_COOKIE_SECRET: keyOf(0) })),
+      ).toEqual(['OAUTH_COOKIE_SECRET: must not be an all-zero key']);
+    });
+
+    it('requires the two encryption and cookie keys to differ', () => {
+      expect(
+        problemsOf(() =>
+          loadEnv(apiEnvSchema, { ...validDev, OAUTH_COOKIE_SECRET: DEV_TOKEN_ENC_KEY_V1 }),
+        ),
+      ).toEqual(['OAUTH_COOKIE_SECRET: must differ from TOKEN_ENC_KEY_V1']);
+    });
+
+    it('requires version 2 when it is the current key, and a distinct value', () => {
+      expect(
+        problemsOf(() => loadEnv(apiEnvSchema, { ...validDev, TOKEN_ENC_CURRENT_VERSION: '2' })),
+      ).toEqual(['TOKEN_ENC_KEY_V2: is required when TOKEN_ENC_CURRENT_VERSION is 2']);
+      expect(
+        problemsOf(() =>
+          loadEnv(apiEnvSchema, {
+            ...validDev,
+            TOKEN_ENC_CURRENT_VERSION: '2',
+            TOKEN_ENC_KEY_V2: DEV_TOKEN_ENC_KEY_V1,
+          }),
+        ),
+      ).toEqual(['TOKEN_ENC_KEY_V2: must differ from TOKEN_ENC_KEY_V1']);
+      const env = loadEnv(apiEnvSchema, {
+        ...validDev,
+        TOKEN_ENC_CURRENT_VERSION: '2',
+        TOKEN_ENC_KEY_V2: keyOf(0x55),
+      });
+      expect(env.TOKEN_ENC_CURRENT_VERSION).toBe(2);
+      expect(env.TOKEN_ENC_KEY_V2).toBe(keyOf(0x55));
+    });
+
+    it('publishes the same local placeholders as .env.example', () => {
+      const example = readFileSync(new URL('../../../.env.example', import.meta.url), 'utf8');
+      expect(example).toContain(`GOOGLE_CLIENT_ID=${DEV_GOOGLE_CLIENT_ID}`);
+      expect(example).toContain(`GOOGLE_CLIENT_SECRET=${DEV_GOOGLE_CLIENT_SECRET}`);
+      expect(example).toContain(`TOKEN_ENC_KEY_V1=${DEV_TOKEN_ENC_KEY_V1}`);
+      expect(example).toContain(`OAUTH_COOKIE_SECRET=${DEV_OAUTH_COOKIE_SECRET}`);
+    });
+  });
+
   describe('production guards', () => {
     const prod = {
       ...validDev,
       NODE_ENV: 'production',
       APP_ORIGIN: 'https://app.example.com',
       COOKIE_SECURE: 'true',
+      ...productionSecrets,
     };
 
     it('accepts a secure production config', () => {
@@ -107,6 +201,30 @@ describe('api env', () => {
       expect(
         problemsOf(() => loadEnv(apiEnvSchema, { ...prod, APP_ORIGIN: 'http://app.example.com' })),
       ).toEqual(['APP_ORIGIN: must use https in production']);
+    });
+
+    it('refuses the local development placeholders', () => {
+      expect(
+        problemsOf(() =>
+          loadEnv(apiEnvSchema, { ...prod, TOKEN_ENC_KEY_V1: DEV_TOKEN_ENC_KEY_V1 }),
+        ),
+      ).toEqual(['TOKEN_ENC_KEY_V1: must not be the local development placeholder']);
+      expect(
+        problemsOf(() =>
+          loadEnv(apiEnvSchema, { ...prod, GOOGLE_CLIENT_SECRET: DEV_GOOGLE_CLIENT_SECRET }),
+        ),
+      ).toEqual(['GOOGLE_CLIENT_SECRET: must not be the local development placeholder']);
+      const problems = problemsOf(() =>
+        loadEnv(apiEnvSchema, {
+          ...prod,
+          ...validDev,
+          NODE_ENV: 'production',
+          APP_ORIGIN: prod.APP_ORIGIN,
+          COOKIE_SECURE: 'true',
+        }),
+      );
+      expect(problems.join('\n')).not.toContain(DEV_TOKEN_ENC_KEY_V1);
+      expect(problems.join('\n')).not.toContain(DEV_OAUTH_COOKIE_SECRET);
     });
   });
 });

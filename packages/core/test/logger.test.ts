@@ -21,6 +21,12 @@ const SECRETS = {
   subject: 'Interview invitation for Jane Doe',
   snippet: 'Hi Jane, we would like to invite you',
   emailAddress: 'jane.doe@example.com',
+  verifier: 'pkce-verifier-secret',
+  authCode: '4/0A-auth-code-secret',
+  tokenHash: 'session-token-hash-secret',
+  clientSecret: 'google-client-secret-value',
+  encKey: 'encryption-key-secret',
+  cookieKey: 'oauth-cookie-key-secret',
 };
 
 describe('logger redaction', () => {
@@ -44,6 +50,14 @@ describe('logger redaction', () => {
         refresh_token: SECRETS.refresh,
         id_token: SECRETS.bearer,
       },
+      codeVerifier: 'pkce-verifier-secret',
+      code_verifier: 'pkce-verifier-secret',
+      authorizationCode: '4/0A-auth-code-secret',
+      tokenHash: 'session-token-hash-secret',
+      client_secret: 'google-client-secret-value',
+      TOKEN_ENC_KEY_V1: 'encryption-key-secret',
+      OAUTH_COOKIE_SECRET: 'oauth-cookie-key-secret',
+      GOOGLE_CLIENT_SECRET: 'google-client-secret-value',
     });
     const out = output();
     for (const secret of Object.values(SECRETS)) expect(out).not.toContain(secret);

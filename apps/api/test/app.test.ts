@@ -4,7 +4,7 @@ import { Redis } from 'ioredis';
 import { createPrismaClient } from '@peepo/db';
 import { ErrorEnvelope, MetaResponse } from '@peepo/shared';
 import { createApp } from '../src/app.ts';
-import { APP_ORIGIN, captureLogger } from './support.ts';
+import { APP_ORIGIN, authMaterial, captureLogger, unusedGoogle } from './support.ts';
 
 /**
  * HTTP behaviour that does not depend on Postgres or Redis. The clients are real but never
@@ -13,11 +13,29 @@ import { APP_ORIGIN, captureLogger } from './support.ts';
  */
 const db = createPrismaClient({ databaseUrl: 'postgresql://unused@127.0.0.1:1/unused' });
 const redis = new Redis({ lazyConnect: true });
-const env = { APP_ORIGIN, TRUST_PROXY_HOPS: 0, GIT_COMMIT: 'abc1234' };
+const material = authMaterial();
+const env = {
+  APP_ORIGIN,
+  TRUST_PROXY_HOPS: 0,
+  GIT_COMMIT: 'abc1234',
+  COOKIE_SECURE: false,
+  GOOGLE_CLIENT_ID: material.clientId,
+};
 
 function build() {
   const { logger, output } = captureLogger();
-  return { app: createApp({ env, logger, db, redis }), output };
+  return {
+    app: createApp({
+      env,
+      logger,
+      db,
+      redis,
+      google: unusedGoogle(),
+      tokenKeys: material.tokenKeys,
+      oauthSecret: material.oauthSecret,
+    }),
+    output,
+  };
 }
 
 afterAll(async () => {

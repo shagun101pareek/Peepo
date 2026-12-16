@@ -188,7 +188,7 @@ What it requires, and what it means for engineering **from day one**:
 - `GET /auth/google/start` creates `state` and a PKCE `code_verifier` and stores them in a short-lived (10 min), signed,
   httpOnly cookie. Then it redirects to Google.
 - The callback checks `state`, exchanges the code on the server, and verifies the ID token (aud, iss, exp).
-- The refresh token is encrypted with AES-256-GCM. The key comes from env (`TOKEN_ENC_KEY_v1`) and the key version is stored on the row for rotation.
+- The refresh token is encrypted with AES-256-GCM. The key comes from env (`TOKEN_ENC_KEY_V1`) and the key version is stored on the row for rotation. `TOKEN_ENC_KEY_V2` and `TOKEN_ENC_CURRENT_VERSION` are the rotation slot: new ciphertext uses the current version, and each row keeps decrypting with the version it was written under.
   Tokens never go to the browser and never appear in logs.
 
 ### Same-origin topology (decision D2)
