@@ -1,4 +1,15 @@
 import { z } from 'zod';
+import { isZeroKey, parseKeyMaterial } from '../crypto/tokens.ts';
+
+/**
+ * Values shipped in `.env.example` so a clean checkout can boot locally.
+ * Production startup rejects them: a deploy that copied the example file must not encrypt
+ * tokens or sign cookies with keys that are in the repository.
+ */
+export const DEV_TOKEN_ENC_KEY_V1 = 'ERERERERERERERERERERERERERERERERERERERERERE=';
+export const DEV_OAUTH_COOKIE_SECRET = 'IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=';
+export const DEV_GOOGLE_CLIENT_ID = 'local-dev-client';
+export const DEV_GOOGLE_CLIENT_SECRET = 'local-dev-secret';
 
 /**
  * Environment validation. Each process (api, worker) has its own schema built from shared pieces.
@@ -16,6 +27,25 @@ const redisUrl = z.url({ protocol: /^rediss?$/ });
 const origin = z.url({ protocol: /^https?$/ }).refine((v) => new URL(v).origin === v, {
   error: 'must be an origin like https://app.example.com (no path, no trailing slash)',
 });
+
+/** 32 bytes, standard base64. Rejects the all-zero key. The error text never includes the value. */
+const keyMaterial = z.string().superRefine((value, ctx) => {
+  const key = parseKeyMaterial(value);
+  if (key === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'must be 32 bytes, standard base64' });
+    return;
+  }
+  if (isZeroKey(key)) {
+    ctx.addIssue({ code: 'custom', message: 'must not be an all-zero key' });
+  }
+});
+
+/** Google client id or secret. Whitespace is rejected. Tests may use short stand-in values. */
+const googleCredential = z
+  .string()
+  .min(8)
+  .max(256)
+  .refine((value) => !/\s/.test(value), { error: 'must not contain whitespace' });
 
 const baseShape = {
   NODE_ENV: z.enum(['development', 'test', 'production']),
@@ -40,8 +70,41 @@ export const apiEnvSchema = z
      */
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
     COOKIE_SECURE: booleanString,
+    /** OAuth client for sign-in. The secret never leaves the API process. */
+    GOOGLE_CLIENT_ID: googleCredential,
+    GOOGLE_CLIENT_SECRET: googleCredential,
+    /**
+     * AES-256-GCM key for mailbox tokens. Uppercase form of ARCHITECTURE.md's `TOKEN_ENC_KEY_v1`.
+     * `TOKEN_ENC_KEY_V2` is the rotation slot. New ciphertext uses `TOKEN_ENC_CURRENT_VERSION`.
+     */
+    TOKEN_ENC_KEY_V1: keyMaterial,
+    TOKEN_ENC_KEY_V2: keyMaterial.optional(),
+    TOKEN_ENC_CURRENT_VERSION: z.coerce.number().int().min(1).max(2).default(1),
+    /** HMAC key for the OAuth state cookie. Separate from the token encryption key. */
+    OAUTH_COOKIE_SECRET: keyMaterial,
   })
   .superRefine((env, ctx) => {
+    if (env.TOKEN_ENC_CURRENT_VERSION === 2 && env.TOKEN_ENC_KEY_V2 === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TOKEN_ENC_KEY_V2'],
+        message: 'is required when TOKEN_ENC_CURRENT_VERSION is 2',
+      });
+    }
+    if (env.TOKEN_ENC_KEY_V2 !== undefined && env.TOKEN_ENC_KEY_V2 === env.TOKEN_ENC_KEY_V1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TOKEN_ENC_KEY_V2'],
+        message: 'must differ from TOKEN_ENC_KEY_V1',
+      });
+    }
+    if (env.OAUTH_COOKIE_SECRET === env.TOKEN_ENC_KEY_V1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OAUTH_COOKIE_SECRET'],
+        message: 'must differ from TOKEN_ENC_KEY_V1',
+      });
+    }
     if (env.NODE_ENV !== 'production') return;
     if (!env.COOKIE_SECURE) {
       ctx.addIssue({
@@ -55,6 +118,30 @@ export const apiEnvSchema = z
         code: 'custom',
         path: ['APP_ORIGIN'],
         message: 'must use https in production',
+      });
+    }
+    for (const [name, value, placeholder] of [
+      ['TOKEN_ENC_KEY_V1', env.TOKEN_ENC_KEY_V1, DEV_TOKEN_ENC_KEY_V1],
+      ['OAUTH_COOKIE_SECRET', env.OAUTH_COOKIE_SECRET, DEV_OAUTH_COOKIE_SECRET],
+      ['GOOGLE_CLIENT_ID', env.GOOGLE_CLIENT_ID, DEV_GOOGLE_CLIENT_ID],
+      ['GOOGLE_CLIENT_SECRET', env.GOOGLE_CLIENT_SECRET, DEV_GOOGLE_CLIENT_SECRET],
+    ] as const) {
+      if (value === placeholder) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [name],
+          message: 'must not be the local development placeholder',
+        });
+      }
+    }
+    if (
+      env.TOKEN_ENC_KEY_V2 === DEV_TOKEN_ENC_KEY_V1 ||
+      env.TOKEN_ENC_KEY_V2 === DEV_OAUTH_COOKIE_SECRET
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TOKEN_ENC_KEY_V2'],
+        message: 'must not be a local development placeholder',
       });
     }
   });

@@ -238,6 +238,8 @@ model MailboxConnection {
 
   // One Gmail account → at most one owner, otherwise a push notification is ambiguous.
   @@unique([provider, emailAddress])
+  // v1 allows one mailbox per provider per user (D5, tightened 2026-12-16 so the limit is also a constraint).
+  @@unique([userId, provider])
   @@index([userId])
   @@index([status, subscriptionExpiresAt])
 }

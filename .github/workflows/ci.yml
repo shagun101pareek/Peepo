@@ -135,9 +135,15 @@ jobs:
           node_modules/.bin/prisma migrate deploy --config node_modules/@peepo/db/prisma.config.ts
       - name: Start api and worker
         run: |
+          # Fresh keys so production env validation can boot. Generated here and not printed.
+          enc_key=$(openssl rand -base64 32 | tr -d '\n')
+          oauth_secret=$(openssl rand -base64 32 | tr -d '\n')
           common="--network peepo_default -e NODE_ENV=production -e DATABASE_URL=postgresql://peepo@postgres:5432/peepo -e REDIS_URL=redis://redis:6379/0"
           docker run -d --name api $common -p 4000:4000 \
-            -e APP_ORIGIN=https://app.example.com -e COOKIE_SECURE=true peepo-api:ci
+            -e APP_ORIGIN=https://app.example.com -e COOKIE_SECURE=true \
+            -e TOKEN_ENC_KEY_V1="$enc_key" -e OAUTH_COOKIE_SECRET="$oauth_secret" \
+            -e GOOGLE_CLIENT_ID=ci-google-client -e GOOGLE_CLIENT_SECRET=ci-google-secret \
+            peepo-api:ci
           docker run -d --name worker $common peepo-worker:ci
       - name: api reports ready
         run: |

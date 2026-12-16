@@ -2,17 +2,47 @@ import { createServer, type AddressInfo, type Server } from 'node:net';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createPrismaClient } from '@peepo/db';
+import { createPrismaClient, type Db } from '@peepo/db';
+import type { Redis } from 'ioredis';
 import { createApp } from '../src/app.ts';
 import { closeRedis, createRedis } from '../src/redis.ts';
 import { healthRouter } from '../src/routes/health.ts';
 import { errorHandler } from '../src/middleware/errors.ts';
 import { requestContext } from '../src/middleware/request-context.ts';
-import { APP_ORIGIN, captureLogger, integrationEnv, tcpProxy, waitFor } from './support.ts';
+import {
+  APP_ORIGIN,
+  authMaterial,
+  captureLogger,
+  integrationEnv,
+  tcpProxy,
+  unusedGoogle,
+  waitFor,
+} from './support.ts';
 
 const { databaseUrl, redisUrl } = integrationEnv();
-const env = { APP_ORIGIN, TRUST_PROXY_HOPS: 0, GIT_COMMIT: undefined };
+const material = authMaterial();
+const env = {
+  APP_ORIGIN,
+  TRUST_PROXY_HOPS: 0,
+  GIT_COMMIT: undefined,
+  COOKIE_SECURE: false,
+  GOOGLE_CLIENT_ID: material.clientId,
+};
 const NOT_READY = { error: { code: 'SERVICE_UNAVAILABLE', message: 'Service not ready' } };
+
+function appWith(deps: {
+  logger: ReturnType<typeof captureLogger>['logger'];
+  db: Db;
+  redis: Redis;
+}) {
+  return createApp({
+    env,
+    ...deps,
+    google: unusedGoogle(),
+    tokenKeys: material.tokenKeys,
+    oauthSecret: material.oauthSecret,
+  });
+}
 
 describe('GET /health/ready against real Postgres and Redis', () => {
   const db = createPrismaClient({ databaseUrl, maxConnections: 2 });
@@ -23,7 +53,7 @@ describe('GET /health/ready against real Postgres and Redis', () => {
     const redis = createRedis(redisUrl, logger);
     try {
       await waitFor(() => redis.status === 'ready');
-      const res = await request(createApp({ env, logger, db, redis })).get('/health/ready');
+      const res = await request(appWith({ logger, db, redis })).get('/health/ready');
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ status: 'ok' });
     } finally {
@@ -36,7 +66,7 @@ describe('GET /health/ready against real Postgres and Redis', () => {
     const proxy = await tcpProxy(redisUrl);
     const redis = createRedis(proxy.url, logger);
     try {
-      const app = createApp({ env, logger, db, redis });
+      const app = appWith({ logger, db, redis });
       await waitFor(() => redis.status === 'ready');
       expect((await request(app).get('/health/ready')).status).toBe(200);
 
@@ -56,7 +86,7 @@ describe('GET /health/ready against real Postgres and Redis', () => {
     const deadDb = createPrismaClient({ databaseUrl: 'postgresql://peepo@127.0.0.1:1/peepo' });
     try {
       await waitFor(() => redis.status === 'ready');
-      const res = await request(createApp({ env, logger, db: deadDb, redis })).get('/health/ready');
+      const res = await request(appWith({ logger, db: deadDb, redis })).get('/health/ready');
       expect(res.status).toBe(503);
       expect(res.body).toEqual(NOT_READY);
       expect(output()).toContain('"database":false,"redis":true');

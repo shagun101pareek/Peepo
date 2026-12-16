@@ -3,11 +3,14 @@ import {
   apiEnvSchema,
   createLogger,
   createShutdown,
+  createTokenKeyring,
   installProcessHandlers,
   loadEnv,
+  parseKeyMaterial,
 } from '@peepo/core';
 import { createPrismaClient } from '@peepo/db';
 import { createApp } from './app.ts';
+import { createGoogleClient } from './google/client.ts';
 import { closeRedis, createRedis } from './redis.ts';
 import { closeServer, listen } from './server.ts';
 
@@ -29,7 +32,32 @@ const env = loadConfig();
 const logger = createLogger({ level: env.LOG_LEVEL, service: 'api' });
 const db = createPrismaClient({ databaseUrl: env.DATABASE_URL });
 const redis = createRedis(env.REDIS_URL, logger);
-const server = await listen(createApp({ env, logger, db, redis }), env.PORT);
+const oauthSecret = parseKeyMaterial(env.OAUTH_COOKIE_SECRET);
+if (oauthSecret === undefined) {
+  process.stderr.write(
+    'Invalid environment configuration:\n  - OAUTH_COOKIE_SECRET: must be 32 bytes, standard base64\n',
+  );
+  process.exit(1);
+}
+const server = await listen(
+  createApp({
+    env,
+    logger,
+    db,
+    redis,
+    google: createGoogleClient({
+      clientId: env.GOOGLE_CLIENT_ID,
+      clientSecret: env.GOOGLE_CLIENT_SECRET,
+    }),
+    tokenKeys: createTokenKeyring({
+      currentVersion: env.TOKEN_ENC_CURRENT_VERSION,
+      v1: env.TOKEN_ENC_KEY_V1,
+      ...(env.TOKEN_ENC_KEY_V2 === undefined ? {} : { v2: env.TOKEN_ENC_KEY_V2 }),
+    }),
+    oauthSecret,
+  }),
+  env.PORT,
+);
 
 const shutdown = createShutdown({
   logger,

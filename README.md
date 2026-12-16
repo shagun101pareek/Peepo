@@ -3,7 +3,7 @@
 Tracks job applications automatically from a connected Gmail inbox.
 
 - Design and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (the agreed baseline is §19)
-- Current phase plan and its deviations: [docs/phases/PHASE-1.md](docs/phases/PHASE-1.md)
+- Current phase: [docs/phases/PHASE-2.md](docs/phases/PHASE-2.md). Foundation: [docs/phases/PHASE-1.md](docs/phases/PHASE-1.md)
 - Google OAuth testing mode and the weekly reconnect: [docs/google-oauth-testing-mode.md](docs/google-oauth-testing-mode.md)
 - GitHub repository settings and branch protection: [docs/github-setup.md](docs/github-setup.md)
 
@@ -85,8 +85,11 @@ They are never skipped: without `TEST_DATABASE_URL` and `TEST_REDIS_URL` they fa
 
 Every variable is documented in [.env.example](.env.example). Each process validates its
 environment at start-up and exits with the names (never the values) of missing or invalid
-variables. Real credentials live only in the hosting providers' settings (Railway, Vercel) and in
-GitHub Actions secrets; nothing secret is committed. CI runs a gitleaks scan on every push.
+variables. The Google client id, client secret, token encryption key, and OAuth cookie key in
+that file are local placeholders. Production startup rejects those exact values; generate the
+two keys with `openssl rand -base64 32` and use the real Google client before deploying. Real
+credentials live only in the hosting providers' settings (Railway, Vercel) and in GitHub Actions
+secrets; nothing secret is committed. CI runs a gitleaks scan on every push.
 
 ## Deployment (Phase 2 onwards)
 

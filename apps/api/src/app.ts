@@ -1,21 +1,33 @@
 import express, { type Express } from 'express';
 import helmet from 'helmet';
-import type { ApiEnv, Logger } from '@peepo/core';
+import type { ApiEnv, Logger, TokenKeyring } from '@peepo/core';
 import type { Db } from '@peepo/db';
 import type { Redis } from 'ioredis';
+import type { GoogleClient } from './google/client.ts';
+import { requireUser } from './middleware/auth.ts';
 import { errorHandler, notFoundHandler } from './middleware/errors.ts';
 import { requestContext } from './middleware/request-context.ts';
 import { requireSameOrigin } from './middleware/same-origin.ts';
+import { authRouter, gmailConnectRouter, type AuthRouteDeps } from './routes/auth.ts';
 import { healthRouter } from './routes/health.ts';
+import { mailboxRouter } from './routes/mailboxes.ts';
+import { meRouter } from './routes/me.ts';
 import { metaRouter } from './routes/meta.ts';
 
 export const JSON_BODY_LIMIT = '100kb';
 
 export interface AppDeps {
-  env: Pick<ApiEnv, 'APP_ORIGIN' | 'TRUST_PROXY_HOPS' | 'GIT_COMMIT'>;
+  env: Pick<
+    ApiEnv,
+    'APP_ORIGIN' | 'TRUST_PROXY_HOPS' | 'GIT_COMMIT' | 'COOKIE_SECURE' | 'GOOGLE_CLIENT_ID'
+  >;
   logger: Logger;
   db: Db;
   redis: Redis;
+  google: GoogleClient;
+  tokenKeys: TokenKeyring;
+  oauthSecret: Buffer;
+  now?: () => Date;
 }
 
 /**
@@ -27,10 +39,31 @@ export function configureTrustProxy(app: Express, hops: number): void {
   app.set('trust proxy', hops === 0 ? false : hops);
 }
 
-export function createApp({ env, logger, db, redis }: AppDeps): Express {
+export function createApp({
+  env,
+  logger,
+  db,
+  redis,
+  google,
+  tokenKeys,
+  oauthSecret,
+  now,
+}: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
   configureTrustProxy(app, env.TRUST_PROXY_HOPS);
+  const clock = now ?? (() => new Date());
+  const authDeps: AuthRouteDeps = {
+    db,
+    google,
+    tokenKeys,
+    oauthSecret,
+    clientId: env.GOOGLE_CLIENT_ID,
+    appOrigin: env.APP_ORIGIN,
+    secure: env.COOKIE_SECURE,
+    logger,
+    now: clock,
+  };
 
   // Order matters (PHASE-1.md §1.6). No CORS middleware: the browser reaches the API only
   // through the same-origin /api rewrite, so cross-origin reads must stay blocked (D2).
@@ -41,6 +74,15 @@ export function createApp({ env, logger, db, redis }: AppDeps): Express {
 
   app.use(healthRouter({ db, redis, logger }));
   app.use('/api/v1', metaRouter(env.GIT_COMMIT));
+  app.use('/api/v1/auth', authRouter(authDeps));
+  // Gmail consent is mounted before `/:id`, and it redirects instead of returning a 401 JSON body.
+  app.use('/api/v1/mailboxes', gmailConnectRouter(authDeps));
+  app.use(
+    '/api/v1/mailboxes',
+    requireUser({ db, secure: env.COOKIE_SECURE, now: clock }),
+    mailboxRouter({ db, google, tokenKeys, logger, now: clock }),
+  );
+  app.use('/api/v1/me', requireUser({ db, secure: env.COOKIE_SECURE, now: clock }), meRouter(db));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

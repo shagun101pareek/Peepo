@@ -72,6 +72,15 @@ describe('idempotency constraints', () => {
     await expectUniqueViolation(db.applicationEvent.create({ data: event }));
   });
 
+  it('stores at most one mailbox per provider for a user', async () => {
+    const { user } = await userWithMailbox();
+    await expectUniqueViolation(
+      db.mailboxConnection.create({
+        data: { userId: user.id, emailAddress: `other-${randomUUID()}@test.invalid` },
+      }),
+    );
+  });
+
   it('lets one Gmail address belong to only one account', async () => {
     const a = await userWithMailbox();
     const b = await userWithMailbox();

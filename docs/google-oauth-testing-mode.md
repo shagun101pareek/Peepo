@@ -33,13 +33,13 @@ removing Peepo in their Google account settings) is handled in production.
 2. About 7 days later, the next token refresh fails with `invalid_grant`.
 3. The mailbox switches to `REAUTH_REQUIRED`. Sync stops; nothing is lost. Emails that
    arrive meanwhile stay in Gmail.
-4. The dashboard shows a banner: *Gmail access expired. Reconnect to keep tracking.*
-   Existing applications stay visible and editable.
+4. The mailbox settings page shows a banner: *Gmail access expired. Reconnect to keep tracking.*
+   Existing applications stay visible and editable once the dashboard exists.
 5. The user clicks **Reconnect** and approves the Google consent screen again (the same
    "unverified app" warning appears).
-6. The sync resumes from the stored history checkpoint. If that checkpoint is too old for Gmail
-   (History API returns 404), a bounded re-import from the last successful sync fills the gap.
-   Duplicates are impossible because emails are keyed by Gmail message id.
+6. Resuming sync from the stored history checkpoint is Phase 3 Part 2. Part 1 only records the
+   history id at the start of the first import. Duplicates stay impossible because emails are
+   keyed by Gmail message id.
 
 The user loses no data, only freshness, until they reconnect.
 
@@ -47,11 +47,12 @@ The user loses no data, only freshness, until they reconnect.
 
 - Treat `invalid_grant` on refresh as **expected**, not as an error: log it at info level with the
   mailbox id only, set `REAUTH_REQUIRED`, stop that mailbox's jobs quietly.
-- `GET /me` and `GET /mailboxes` expose the status, so the UI can show the banner.
-- The reconnect uses the same `GET /mailboxes/gmail/connect` flow. On success, keep the mailbox row,
-  its checkpoint and its data; only the tokens and status change.
-- Tests cover: refresh → `invalid_grant` → status change, no retries, banner data in the API;
-  reconnect → status `ACTIVE`, sync resumes from the checkpoint.
+- `GET /me` and `GET /mailboxes` expose the status, so the mailbox settings page can show the banner.
+- The reconnect uses the same `GET /mailboxes/gmail/connect` flow. On success, keep the mailbox row
+  and its data; only the tokens and status change. Phase 2 does not start a sync.
+- Tests cover: refresh → `invalid_grant` → status change, no retries, status in the API response;
+  reconnect → status `ACTIVE`. History resume is not part of Phase 2.
+- Google verification and the CASA assessment have not been done. The app stays in Testing.
 
 ## Operator checklist for the beta
 

@@ -1,5 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import {
+  DEV_GOOGLE_CLIENT_ID,
+  DEV_GOOGLE_CLIENT_SECRET,
+  DEV_OAUTH_COOKIE_SECRET,
+  DEV_TOKEN_ENC_KEY_V1,
+} from '@peepo/core';
 import { freePort, integrationEnv, startProcess } from './support.ts';
 
 const { databaseUrl, redisUrl } = integrationEnv();
@@ -16,6 +22,10 @@ describe('api process', () => {
       REDIS_URL: redisUrl,
       APP_ORIGIN: 'http://localhost:3000',
       COOKIE_SECURE: 'false',
+      GOOGLE_CLIENT_ID: DEV_GOOGLE_CLIENT_ID,
+      GOOGLE_CLIENT_SECRET: DEV_GOOGLE_CLIENT_SECRET,
+      TOKEN_ENC_KEY_V1: DEV_TOKEN_ENC_KEY_V1,
+      OAUTH_COOKIE_SECRET: DEV_OAUTH_COOKIE_SECRET,
       PORT: String(port),
     });
     try {
@@ -38,17 +48,25 @@ describe('api process', () => {
   }, 30_000);
 
   it('refuses to start with invalid config, naming variables but never their values', async () => {
+    // Auth material is present and valid so the production checks still run. A missing required
+    // key fails the object schema first, and those checks are then not evaluated.
+    const tokenKey = Buffer.alloc(32, 0x33).toString('base64');
     const api = startApi({
       NODE_ENV: 'production',
       DATABASE_URL: 'mysql://admin:hunter2@db.internal/peepo',
       REDIS_URL: redisUrl,
       APP_ORIGIN: 'http://insecure.example.com',
       COOKIE_SECURE: 'false',
+      GOOGLE_CLIENT_ID: 'prod-client-id',
+      GOOGLE_CLIENT_SECRET: 'prod-client-secret',
+      TOKEN_ENC_KEY_V1: tokenKey,
+      OAUTH_COOKIE_SECRET: Buffer.alloc(32, 0x44).toString('base64'),
     });
     expect(await api.exited).toBe(1);
     expect(api.err()).toContain('DATABASE_URL');
     expect(api.err()).toContain('COOKIE_SECURE: must be true in production');
     expect(api.err()).toContain('APP_ORIGIN: must use https in production');
     expect(api.err()).not.toContain('hunter2');
+    expect(api.err()).not.toContain(tokenKey);
   }, 30_000);
 });
