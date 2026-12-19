@@ -27,6 +27,8 @@ const env = {
   GIT_COMMIT: undefined,
   COOKIE_SECURE: false,
   GOOGLE_CLIENT_ID: material.clientId,
+  BACKFILL_DAYS: 60 as const,
+  BACKFILL_MODE: 'full' as const,
 };
 const NOT_READY = { error: { code: 'SERVICE_UNAVAILABLE', message: 'Service not ready' } };
 

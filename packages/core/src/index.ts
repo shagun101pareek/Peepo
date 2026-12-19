@@ -8,4 +8,7 @@ export * from './auth/oauth-state.ts';
 export * from './auth/google-url.ts';
 export * from './auth/identity.ts';
 export * from './mail/google-error.ts';
+export * from './mail/gmail/index.ts';
+export * from './mail/mailbox-tokens.ts';
+export * from './jobs/queues.ts';
 export * from './runtime/shutdown.ts';

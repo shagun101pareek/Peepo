@@ -39,6 +39,8 @@ export function unusedGoogle(): GoogleClient {
     verifyIdToken: fail,
     refresh: fail,
     gmailProfile: fail,
+    listMessages: fail,
+    getMessageMetadata: fail,
     revoke: async () => undefined,
   };
 }

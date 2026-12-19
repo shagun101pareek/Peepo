@@ -27,6 +27,8 @@ const env = {
   GIT_COMMIT: 'test',
   COOKIE_SECURE: false,
   GOOGLE_CLIENT_ID: material.clientId,
+  BACKFILL_DAYS: 60 as const,
+  BACKFILL_MODE: 'full' as const,
 };
 const ACCESS = 'ya29.access-token-value';
 const REFRESH = '1//refresh-token-value';
@@ -93,6 +95,14 @@ class FakeGoogle implements GoogleClient {
 
   async revoke(token: string): Promise<void> {
     this.revoked.push(token);
+  }
+
+  listMessages(): Promise<never> {
+    return Promise.reject(new GoogleApiError('permanent', 500));
+  }
+
+  getMessageMetadata(): Promise<never> {
+    return Promise.reject(new GoogleApiError('permanent', 500));
   }
 }
 
@@ -412,8 +422,9 @@ describe('Google sign-in and Gmail connect', () => {
     expect(Buffer.from(row.refreshTokenEnc ?? new Uint8Array()).toString('utf8')).not.toContain(
       REFRESH,
     );
-    expect(row.syncCursor).toBeNull();
-    expect(row.backfillDays).toBeNull();
+    expect(row.syncCursor).toBe('100');
+    expect(row.backfillDays).toBe(60);
+    expect(row.backfillCompletedAt).toBeNull();
     expect(row.status).toBe('ACTIVE');
 
     const list = await request(signed.app)
@@ -423,6 +434,7 @@ describe('Google sign-in and Gmail connect', () => {
     expect(JSON.stringify(list.body)).not.toContain('Token');
     expect(JSON.stringify(list.body)).not.toContain(REFRESH);
     expect(list.body[0].emailAddress).toBe('ada@gmail.com');
+    expect(list.body[0].backfill.state).toBe('running');
 
     const logged = output();
     for (const secret of [ACCESS, REFRESH, AUTH_CODE]) {
@@ -440,6 +452,81 @@ describe('Google sign-in and Gmail connect', () => {
     expect(locationPath(connected.callback)).toBe('/mailboxes?error=denied');
     expect(google.revoked).toContain(`${REFRESH}-ada@gmail.com`);
     expect(await db.mailboxConnection.count()).toBe(0);
+  });
+
+  it('does not re-import on reconnect when syncCursor exists and backfill completed', async () => {
+    const google = new FakeGoogle();
+    const signed = await signIn(google, identity('sub-1', 'ada@gmail.com'));
+    await connectGmail(signed.app, google, signed.session ?? '', { email: 'ada@gmail.com' });
+    const row = await db.mailboxConnection.findFirstOrThrow();
+    expect(row.syncCursor).toBe('100');
+    await db.mailboxConnection.update({
+      where: { id: row.id },
+      data: {
+        backfillCompletedAt: clock,
+        backfillPass: null,
+        backfillPageToken: null,
+        syncState: 'IDLE',
+      },
+    });
+
+    const again = await connectGmail(signed.app, google, signed.session ?? '', {
+      email: 'ada@gmail.com',
+      code: 'code-reconnect-complete',
+      refreshToken: null,
+    });
+    expect(locationPath(again.callback)).toBe('/mailboxes');
+    const after = await db.mailboxConnection.findUniqueOrThrow({ where: { id: row.id } });
+    expect(after.syncCursor).toBe('100');
+    expect(after.backfillCompletedAt?.toISOString()).toBe(clock.toISOString());
+    expect(after.backfillPass).toBeNull();
+    expect(after.status).toBe('ACTIVE');
+  });
+
+  it('restarts import via POST /import and purges emails on disconnect', async () => {
+    const google = new FakeGoogle();
+    const signed = await signIn(google, identity('sub-1', 'ada@gmail.com'));
+    await connectGmail(signed.app, google, signed.session ?? '', { email: 'ada@gmail.com' });
+    const row = await db.mailboxConnection.findFirstOrThrow();
+    await db.emailMessage.create({
+      data: {
+        userId: row.userId,
+        mailboxId: row.id,
+        providerMessageId: 'msg-1',
+        providerThreadId: 'thr-1',
+        status: 'PENDING',
+      },
+    });
+
+    const other = await signIn(google, identity('sub-2', 'grace@gmail.com'));
+    const forbidden = await request(other.app)
+      .post(`/api/v1/mailboxes/${row.id}/import`)
+      .set('Cookie', `peepo_session=${other.session ?? ''}`)
+      .set('Origin', APP_ORIGIN)
+      .send({ days: 30 });
+    expect(forbidden.status).toBe(404);
+
+    const restarted = await request(signed.app)
+      .post(`/api/v1/mailboxes/${row.id}/import`)
+      .set('Cookie', `peepo_session=${signed.session ?? ''}`)
+      .set('Origin', APP_ORIGIN)
+      .send({ days: 30 });
+    expect(restarted.status).toBe(202);
+    expect(restarted.body.mailbox.backfill.days).toBe(30);
+    expect(restarted.body.mailbox.backfill.state).toBe('running');
+    expect((await db.mailboxConnection.findUniqueOrThrow({ where: { id: row.id } })).backfillDays).toBe(
+      30,
+    );
+
+    const purged = await request(signed.app)
+      .delete(`/api/v1/mailboxes/${row.id}?purge=true`)
+      .set('Cookie', `peepo_session=${signed.session ?? ''}`)
+      .set('Origin', APP_ORIGIN);
+    expect(purged.status).toBe(204);
+    expect(await db.emailMessage.count({ where: { mailboxId: row.id } })).toBe(0);
+    expect(
+      (await db.mailboxConnection.findUniqueOrThrow({ where: { id: row.id } })).status,
+    ).toBe('DISCONNECTED');
   });
 
   it('keeps one mailbox per user and per Gmail address', async () => {

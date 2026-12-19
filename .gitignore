@@ -24,6 +24,9 @@ packages/db/src/generated/
 *.sqlite3
 *.db
 
+# Local verification tooling (Postgres.app data dir, etc.)
+.local-tools/
+
 # Env & secrets: never commit
 .env
 .env.*

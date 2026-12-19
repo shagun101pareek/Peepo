@@ -8,6 +8,7 @@ import { requireUser } from './middleware/auth.ts';
 import { errorHandler, notFoundHandler } from './middleware/errors.ts';
 import { requestContext } from './middleware/request-context.ts';
 import { requireSameOrigin } from './middleware/same-origin.ts';
+import type { ApiQueues } from './queues.ts';
 import { authRouter, gmailConnectRouter, type AuthRouteDeps } from './routes/auth.ts';
 import { healthRouter } from './routes/health.ts';
 import { mailboxRouter } from './routes/mailboxes.ts';
@@ -19,7 +20,13 @@ export const JSON_BODY_LIMIT = '100kb';
 export interface AppDeps {
   env: Pick<
     ApiEnv,
-    'APP_ORIGIN' | 'TRUST_PROXY_HOPS' | 'GIT_COMMIT' | 'COOKIE_SECURE' | 'GOOGLE_CLIENT_ID'
+    | 'APP_ORIGIN'
+    | 'TRUST_PROXY_HOPS'
+    | 'GIT_COMMIT'
+    | 'COOKIE_SECURE'
+    | 'GOOGLE_CLIENT_ID'
+    | 'BACKFILL_DAYS'
+    | 'BACKFILL_MODE'
   >;
   logger: Logger;
   db: Db;
@@ -27,6 +34,7 @@ export interface AppDeps {
   google: GoogleClient;
   tokenKeys: TokenKeyring;
   oauthSecret: Buffer;
+  queues?: ApiQueues;
   now?: () => Date;
 }
 
@@ -47,12 +55,23 @@ export function createApp({
   google,
   tokenKeys,
   oauthSecret,
+  queues,
   now,
 }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
   configureTrustProxy(app, env.TRUST_PROXY_HOPS);
   const clock = now ?? (() => new Date());
+  const mailboxDeps = {
+    db,
+    google,
+    tokenKeys,
+    logger,
+    now: clock,
+    queues,
+    backfillDays: env.BACKFILL_DAYS,
+    backfillMode: env.BACKFILL_MODE,
+  };
   const authDeps: AuthRouteDeps = {
     db,
     google,
@@ -63,6 +82,7 @@ export function createApp({
     secure: env.COOKIE_SECURE,
     logger,
     now: clock,
+    mailboxDeps,
   };
 
   // Order matters (PHASE-1.md §1.6). No CORS middleware: the browser reaches the API only
@@ -80,7 +100,7 @@ export function createApp({
   app.use(
     '/api/v1/mailboxes',
     requireUser({ db, secure: env.COOKIE_SECURE, now: clock }),
-    mailboxRouter({ db, google, tokenKeys, logger, now: clock }),
+    mailboxRouter(mailboxDeps),
   );
   app.use('/api/v1/me', requireUser({ db, secure: env.COOKIE_SECURE, now: clock }), meRouter(db));
 
