@@ -24,6 +24,9 @@ describe('worker process', () => {
       LOG_LEVEL: 'info',
       DATABASE_URL: databaseUrl,
       REDIS_URL: redisUrl,
+      GOOGLE_CLIENT_ID: 'local-dev-client',
+      GOOGLE_CLIENT_SECRET: 'local-dev-secret',
+      TOKEN_ENC_KEY_V1: 'ERERERERERERERERERERERERERERERERERERERERERE=',
     });
     try {
       await worker.waitForLog('"msg":"worker started"');

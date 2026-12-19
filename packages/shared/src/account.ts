@@ -54,11 +54,26 @@ export const MailboxConnectionView = z
         days: z.number().int().nullable(),
         from: timestamp.nullable(),
         completedAt: timestamp.nullable(),
+        state: z.enum(['not_started', 'running', 'completed']),
       })
       .strict(),
   })
   .strict();
 export type MailboxConnectionView = z.infer<typeof MailboxConnectionView>;
+
+export const MailboxImportRequest = z
+  .object({
+    days: z.union([z.literal(30), z.literal(60), z.literal(90)]).optional(),
+  })
+  .strict();
+export type MailboxImportRequest = z.infer<typeof MailboxImportRequest>;
+
+export const MailboxImportResponse = z
+  .object({
+    mailbox: MailboxConnectionView,
+  })
+  .strict();
+export type MailboxImportResponse = z.infer<typeof MailboxImportResponse>;
 
 export const MailboxListResponse = z.array(MailboxConnectionView);
 export type MailboxListResponse = z.infer<typeof MailboxListResponse>;

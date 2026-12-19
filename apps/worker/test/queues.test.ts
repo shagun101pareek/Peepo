@@ -46,4 +46,26 @@ describe('queue registry', () => {
       tz: 'UTC',
     });
   });
+
+  it('validates backfill and email-process payloads', () => {
+    const mailboxId = '018f1a2b-3c4d-7e8f-9a0b-1c2d3e4f5a6b';
+    expect(
+      parsePayload(QUEUES.mailboxBackfill.payload, job({ mailboxId, pass: 'A' }, 'mailbox-backfill')),
+    ).toEqual({ mailboxId, pass: 'A' });
+    expect(
+      parsePayload(QUEUES.emailProcess.payload, job({ emailMessageId: mailboxId }, 'email-process')),
+    ).toEqual({ emailMessageId: mailboxId });
+    expect(() =>
+      parsePayload(QUEUES.mailboxBackfill.payload, job({ mailboxId, pass: 'C' }, 'mailbox-backfill')),
+    ).toThrow(UnrecoverableError);
+  });
+
+  it('uses BullMQ-safe job ids without colons', async () => {
+    const { backfillJobId, emailProcessJobId } = await import('@peepo/core');
+    const mailboxId = '018f1a2b-3c4d-7e8f-9a0b-1c2d3e4f5a6b';
+    expect(backfillJobId(mailboxId, 'A')).toBe(`backfill-${mailboxId}-A`);
+    expect(emailProcessJobId(mailboxId)).toBe(`email-${mailboxId}`);
+    expect(backfillJobId(mailboxId, 'B')).not.toContain(':');
+    expect(emailProcessJobId(mailboxId)).not.toContain(':');
+  });
 });
