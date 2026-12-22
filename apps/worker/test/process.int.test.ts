@@ -9,12 +9,21 @@ const workerDir = fileURLToPath(new URL('..', import.meta.url));
 
 afterAll(async () => {
   // The real entry point uses the default prefix; remove what it created in the test Redis DB.
-  const queue = new Queue(QUEUES.cleanup.name, {
-    connection: { url: redisUrl },
-    prefix: DEFAULT_QUEUE_PREFIX,
-  });
-  await queue.obliterate({ force: true });
-  await queue.close();
+  for (const name of [
+    QUEUES.cleanup.name,
+    QUEUES.watchRenew.name,
+    QUEUES.syncSweep.name,
+    QUEUES.mailboxSync.name,
+    QUEUES.mailboxBackfill.name,
+    QUEUES.emailProcess.name,
+  ]) {
+    const queue = new Queue(name, {
+      connection: { url: redisUrl },
+      prefix: DEFAULT_QUEUE_PREFIX,
+    });
+    await queue.obliterate({ force: true });
+    await queue.close();
+  }
 });
 
 describe('worker process', () => {

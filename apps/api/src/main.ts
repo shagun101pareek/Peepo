@@ -12,6 +12,7 @@ import { createPrismaClient } from '@peepo/db';
 import { createApp } from './app.ts';
 import { createGoogleClient } from './google/client.ts';
 import { createApiQueues } from './queues.ts';
+import { createPubSubOidcVerifier } from './webhooks/oidc.ts';
 import { closeRedis, createRedis } from './redis.ts';
 import { closeServer, listen } from './server.ts';
 
@@ -58,6 +59,13 @@ const server = await listen(
     }),
     oauthSecret,
     queues,
+    webhookVerifier:
+      env.GMAIL_PUSH_AUDIENCE !== undefined && env.GMAIL_PUSH_SERVICE_ACCOUNT !== undefined
+        ? createPubSubOidcVerifier({
+            audience: env.GMAIL_PUSH_AUDIENCE,
+            serviceAccount: env.GMAIL_PUSH_SERVICE_ACCOUNT,
+          })
+        : undefined,
   }),
   env.PORT,
 );

@@ -2,6 +2,7 @@ import {
   asBytes,
   accessTokenForMailbox as accessTokenForMailboxCore,
   backfillJobId,
+  mailboxSyncJobId,
   createPrismaMailboxTokenStore,
   decryptToken,
   encryptToken,
@@ -17,7 +18,7 @@ import {
 import { Prisma, type Db } from '@peepo/db';
 import type { MailboxConnectionView, MailboxSummary } from '@peepo/shared';
 import { OAuthFlowError } from '../auth/flow-error.ts';
-import { enqueueBackfill, type ApiQueues } from '../queues.ts';
+import { enqueueBackfill, enqueueMailboxSync, type ApiQueues } from '../queues.ts';
 
 export { MailboxReauthError };
 
@@ -184,6 +185,8 @@ export async function connectGmail(
     await startMailboxImport(deps, userId, mailboxId, {});
   } else if (after.backfillCompletedAt === null) {
     await resumeMailboxImport(deps, mailboxId);
+  } else if (deps.queues) {
+    await enqueueMailboxSync(deps.queues, mailboxId);
   }
 }
 
@@ -253,6 +256,12 @@ export async function disconnectMailbox(
 ): Promise<void> {
   const row = await deps.db.mailboxConnection.findFirst({ where: { id, userId } });
   if (row === null) throw notFound();
+  try {
+    const accessToken = await accessTokenForMailboxCore(tokenDeps(deps), userId, row.id);
+    await deps.google.stopMailbox(accessToken);
+  } catch {
+    // Stopping the watch is best effort. Local disconnect still proceeds.
+  }
   const refresh = decryptRefresh(row, deps.tokenKeys);
   if (refresh) await deps.google.revoke(refresh);
 
@@ -263,6 +272,7 @@ export async function disconnectMailbox(
   if (deps.queues) {
     await deps.queues.mailboxBackfill.remove(backfillJobId(row.id, 'A')).catch(() => undefined);
     await deps.queues.mailboxBackfill.remove(backfillJobId(row.id, 'B')).catch(() => undefined);
+    await deps.queues.mailboxSync.remove(mailboxSyncJobId(row.id)).catch(() => undefined);
   }
 
   await deps.db.mailboxConnection.update({
@@ -279,6 +289,7 @@ export async function disconnectMailbox(
       syncLeaseUntil: null,
       backfillPass: null,
       backfillPageToken: null,
+      subscriptionExpiresAt: null,
     },
   });
 }

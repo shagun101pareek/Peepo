@@ -14,6 +14,8 @@ import { healthRouter } from './routes/health.ts';
 import { mailboxRouter } from './routes/mailboxes.ts';
 import { meRouter } from './routes/me.ts';
 import { metaRouter } from './routes/meta.ts';
+import { gmailWebhookRouter } from './routes/webhooks.ts';
+import type { PubSubOidcVerifier } from './webhooks/oidc.ts';
 
 export const JSON_BODY_LIMIT = '100kb';
 
@@ -35,6 +37,7 @@ export interface AppDeps {
   tokenKeys: TokenKeyring;
   oauthSecret: Buffer;
   queues?: ApiQueues;
+  webhookVerifier?: PubSubOidcVerifier;
   now?: () => Date;
 }
 
@@ -56,6 +59,7 @@ export function createApp({
   tokenKeys,
   oauthSecret,
   queues,
+  webhookVerifier,
   now,
 }: AppDeps): Express {
   const app = express();
@@ -93,6 +97,15 @@ export function createApp({
   app.use('/api/v1', requireSameOrigin(env.APP_ORIGIN));
 
   app.use(healthRouter({ db, redis, logger }));
+  app.use(
+    gmailWebhookRouter({
+      db,
+      logger,
+      queues,
+      verifier: webhookVerifier,
+      now: clock,
+    }),
+  );
   app.use('/api/v1', metaRouter(env.GIT_COMMIT));
   app.use('/api/v1/auth', authRouter(authDeps));
   // Gmail consent is mounted before `/:id`, and it redirects instead of returning a 401 JSON body.

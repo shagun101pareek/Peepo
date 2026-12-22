@@ -244,6 +244,8 @@ model MailboxConnection {
   @@unique([userId, provider])
   @@index([userId])
   @@index([status, subscriptionExpiresAt])
+  @@index([status, lastSyncedAt])
+  @@index([status, backfillCompletedAt])
 }
 
 /// One row per provider message we have seen. Its unique key is the idempotency anchor for the pipeline.

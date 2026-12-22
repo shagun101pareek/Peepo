@@ -55,6 +55,17 @@ const backfillDays = z.coerce
 
 const backfillMode = z.enum(['full', 'priority']).default('full');
 
+const pubsubTopic = z.string().regex(/^projects\/[a-z0-9-]+\/topics\/[A-Za-z][A-Za-z0-9._~-]*$/, {
+  error: 'must be a Pub/Sub topic like projects/my-project/topics/gmail-mailbox-updates',
+});
+
+const httpsOrHttpUrl = z.url({ protocol: /^https?$/ });
+
+const serviceAccountEmail = z
+  .email()
+  .max(256)
+  .refine((value) => !/\s/.test(value), { error: 'must not contain whitespace' });
+
 const tokenKeyFields = {
   /**
    * AES-256-GCM key for mailbox tokens. Uppercase form of ARCHITECTURE.md's `TOKEN_ENC_KEY_v1`.
@@ -99,6 +110,10 @@ export const apiEnvSchema = z
     ...tokenKeyFields,
     /** HMAC key for the OAuth state cookie. Separate from the token encryption key. */
     OAUTH_COOKIE_SECRET: keyMaterial,
+    /** Exact webhook URL configured as the Pub/Sub push audience. Optional outside production. */
+    GMAIL_PUSH_AUDIENCE: httpsOrHttpUrl.optional(),
+    /** Service account email expected on the Pub/Sub OIDC token. Optional outside production. */
+    GMAIL_PUSH_SERVICE_ACCOUNT: serviceAccountEmail.optional(),
   })
   .superRefine((env, ctx) => {
     refineTokenKeys(env, ctx);
@@ -110,6 +125,26 @@ export const apiEnvSchema = z
       });
     }
     if (env.NODE_ENV !== 'production') return;
+    if (env.GMAIL_PUSH_AUDIENCE === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GMAIL_PUSH_AUDIENCE'],
+        message: 'is required in production',
+      });
+    } else if (!env.GMAIL_PUSH_AUDIENCE.startsWith('https://')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GMAIL_PUSH_AUDIENCE'],
+        message: 'must use https in production',
+      });
+    }
+    if (env.GMAIL_PUSH_SERVICE_ACCOUNT === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GMAIL_PUSH_SERVICE_ACCOUNT'],
+        message: 'is required in production',
+      });
+    }
     if (!env.COOKIE_SECURE) {
       ctx.addIssue({
         code: 'custom',
@@ -133,11 +168,22 @@ export const workerEnvSchema = z
     ...baseShape,
     ...googleCredentialFields,
     ...tokenKeyFields,
+    /** Full Pub/Sub topic name passed to users.watch. Optional outside production. */
+    GMAIL_PUBSUB_TOPIC: pubsubTopic.optional(),
+    /** Sweep interval override. Defaults: 60s in development/test, 15 min in production. */
+    SYNC_SWEEP_EVERY_MS: z.coerce.number().int().min(5_000).max(3_600_000).optional(),
   })
   .superRefine((env, ctx) => {
     refineTokenKeys(env, ctx);
     if (env.NODE_ENV !== 'production') return;
     rejectDevPlaceholders(env, ctx, false);
+    if (env.GMAIL_PUBSUB_TOPIC === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GMAIL_PUBSUB_TOPIC'],
+        message: 'is required in production',
+      });
+    }
   });
 export type WorkerEnv = z.infer<typeof workerEnvSchema>;
 

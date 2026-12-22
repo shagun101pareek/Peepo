@@ -73,6 +73,15 @@ class FakeGmail implements GoogleClient {
   async revoke(): Promise<void> {
     return;
   }
+  listHistory(): Promise<{ history: []; nextPageToken: null; historyId: string }> {
+    return Promise.resolve({ history: [], nextPageToken: null, historyId: '200' });
+  }
+  watchMailbox(): Promise<{ historyId: string; expiration: Date }> {
+    return Promise.resolve({ historyId: '200', expiration: new Date(NOW.getTime() + 86_400_000) });
+  }
+  stopMailbox(): Promise<void> {
+    return Promise.resolve();
+  }
 }
 
 async function seedMailbox(options?: { pass?: 'A' | 'B'; pageToken?: string }) {
@@ -163,6 +172,9 @@ describe('mailbox backfill + email-process', () => {
   afterEach(async () => {
     await runtime.queues.mailboxBackfill.obliterate({ force: true });
     await runtime.queues.emailProcess.obliterate({ force: true });
+    await runtime.queues.mailboxSync.obliterate({ force: true });
+    await runtime.queues.watchRenew.obliterate({ force: true });
+    await runtime.queues.syncSweep.obliterate({ force: true });
     await runtime.queues.cleanup.obliterate({ force: true });
     await runtime.close();
     await backfillEvents.close();

@@ -5,8 +5,10 @@ import {
   DEFAULT_QUEUE_PREFIX,
   EMAIL_PROCESS_JOB_OPTIONS,
   QUEUES,
+  SYNC_JOB_OPTIONS,
   backfillJobId,
   emailProcessJobId,
+  mailboxSyncJobId,
 } from '@peepo/core';
 
 export {
@@ -14,8 +16,10 @@ export {
   DEFAULT_QUEUE_PREFIX,
   EMAIL_PROCESS_JOB_OPTIONS,
   QUEUES,
+  SYNC_JOB_OPTIONS,
   backfillJobId,
   emailProcessJobId,
+  mailboxSyncJobId,
 };
 
 export type { JobsOptions };

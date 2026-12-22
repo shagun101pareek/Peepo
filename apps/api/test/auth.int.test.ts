@@ -104,6 +104,18 @@ class FakeGoogle implements GoogleClient {
   getMessageMetadata(): Promise<never> {
     return Promise.reject(new GoogleApiError('permanent', 500));
   }
+
+  listHistory(): Promise<never> {
+    return Promise.reject(new GoogleApiError('permanent', 500));
+  }
+
+  watchMailbox(): Promise<never> {
+    return Promise.reject(new GoogleApiError('permanent', 500));
+  }
+
+  stopMailbox(): Promise<void> {
+    return Promise.resolve();
+  }
 }
 
 function setCookies(res: Response): string[] {

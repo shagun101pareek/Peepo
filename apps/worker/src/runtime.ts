@@ -11,11 +11,15 @@ import type { Db } from '@peepo/db';
 import { backfillProcessor } from './jobs/backfill.ts';
 import { cleanupProcessor } from './jobs/cleanup.ts';
 import { emailProcessProcessor } from './jobs/process-email.ts';
+import { syncSweepProcessor } from './jobs/sweep.ts';
+import { mailboxSyncProcessor } from './jobs/sync.ts';
+import { watchRenewProcessor } from './jobs/watch.ts';
 import {
   DEFAULT_JOB_OPTIONS,
   DEFAULT_QUEUE_PREFIX,
   EMAIL_PROCESS_JOB_OPTIONS,
   QUEUES,
+  SYNC_JOB_OPTIONS,
 } from './queues.ts';
 
 export interface RuntimeDeps {
@@ -26,6 +30,8 @@ export interface RuntimeDeps {
   google: GoogleClient;
   tokenKeys: TokenKeyring;
   backfillMode: 'full' | 'priority';
+  pubsubTopic?: string;
+  sweepEveryMs?: number;
   now?: () => Date;
 }
 
@@ -34,6 +40,9 @@ export interface WorkerRuntime {
     cleanup: Queue;
     mailboxBackfill: Queue;
     emailProcess: Queue;
+    mailboxSync: Queue;
+    watchRenew: Queue;
+    syncSweep: Queue;
   };
   /** Registers repeatable schedules (idempotent upserts), then starts processing. */
   start(): Promise<void>;
@@ -50,6 +59,8 @@ export function createWorkerRuntime({
   google,
   tokenKeys,
   backfillMode,
+  pubsubTopic,
+  sweepEveryMs = 60_000,
   now = () => new Date(),
 }: RuntimeDeps): WorkerRuntime {
   const connection: ConnectionOptions = { url: redisUrl };
@@ -69,8 +80,23 @@ export function createWorkerRuntime({
     prefix,
     defaultJobOptions: EMAIL_PROCESS_JOB_OPTIONS,
   });
+  const mailboxSyncQueue = new Queue(QUEUES.mailboxSync.name, {
+    connection,
+    prefix,
+    defaultJobOptions: SYNC_JOB_OPTIONS,
+  });
+  const watchRenewQueue = new Queue(QUEUES.watchRenew.name, {
+    connection,
+    prefix,
+    defaultJobOptions: DEFAULT_JOB_OPTIONS,
+  });
+  const syncSweepQueue = new Queue(QUEUES.syncSweep.name, {
+    connection,
+    prefix,
+    defaultJobOptions: DEFAULT_JOB_OPTIONS,
+  });
 
-  const shared = { db, google, tokenKeys, logger, now };
+  const shared = { db, google, tokenKeys, logger, now, pubsubTopic };
 
   const cleanupWorker = new Worker(QUEUES.cleanup.name, cleanupProcessor(db, logger), {
     connection,
@@ -84,6 +110,7 @@ export function createWorkerRuntime({
       ...shared,
       emailProcess: emailProcessQueue,
       mailboxBackfill: mailboxBackfillQueue,
+      mailboxSync: mailboxSyncQueue,
       backfillMode,
     }),
     {
@@ -100,8 +127,45 @@ export function createWorkerRuntime({
     limiter: { max: 20, duration: 1000 },
     autorun: false,
   });
+  const syncWorker = new Worker(
+    QUEUES.mailboxSync.name,
+    mailboxSyncProcessor({
+      ...shared,
+      emailProcess: emailProcessQueue,
+      mailboxSync: mailboxSyncQueue,
+    }),
+    {
+      connection,
+      prefix,
+      concurrency: 5,
+      autorun: false,
+    },
+  );
+  const watchWorker = new Worker(QUEUES.watchRenew.name, watchRenewProcessor(shared), {
+    connection,
+    prefix,
+    concurrency: 1,
+    autorun: false,
+  });
+  const sweepWorker = new Worker(
+    QUEUES.syncSweep.name,
+    syncSweepProcessor({ db, logger, now, mailboxSync: mailboxSyncQueue }),
+    {
+      connection,
+      prefix,
+      concurrency: 1,
+      autorun: false,
+    },
+  );
 
-  const workers = [cleanupWorker, backfillWorker, emailWorker];
+  const workers = [
+    cleanupWorker,
+    backfillWorker,
+    emailWorker,
+    syncWorker,
+    watchWorker,
+    sweepWorker,
+  ];
   for (const worker of workers) {
     worker.on('failed', (job, err) => {
       logger.error(
@@ -124,14 +188,28 @@ export function createWorkerRuntime({
       cleanup: cleanupQueue,
       mailboxBackfill: mailboxBackfillQueue,
       emailProcess: emailProcessQueue,
+      mailboxSync: mailboxSyncQueue,
+      watchRenew: watchRenewQueue,
+      syncSweep: syncSweepQueue,
     },
 
     async start() {
-      const { id, pattern, tz } = QUEUES.cleanup.schedule;
+      const cleanup = QUEUES.cleanup.schedule;
       await cleanupQueue.upsertJobScheduler(
-        id,
-        { pattern, tz },
+        cleanup.id,
+        { pattern: cleanup.pattern, tz: cleanup.tz },
         { name: QUEUES.cleanup.name, data: {}, opts: DEFAULT_JOB_OPTIONS },
+      );
+      const watch = QUEUES.watchRenew.schedule;
+      await watchRenewQueue.upsertJobScheduler(
+        watch.id,
+        { pattern: watch.pattern, tz: watch.tz },
+        { name: QUEUES.watchRenew.name, data: {}, opts: DEFAULT_JOB_OPTIONS },
+      );
+      await syncSweepQueue.upsertJobScheduler(
+        'sync-sweep',
+        { every: sweepEveryMs },
+        { name: QUEUES.syncSweep.name, data: {}, opts: DEFAULT_JOB_OPTIONS },
       );
       for (const worker of workers) {
         void worker.run();
@@ -145,6 +223,9 @@ export function createWorkerRuntime({
         cleanupQueue.close(),
         mailboxBackfillQueue.close(),
         emailProcessQueue.close(),
+        mailboxSyncQueue.close(),
+        watchRenewQueue.close(),
+        syncSweepQueue.close(),
       ]);
     },
   };

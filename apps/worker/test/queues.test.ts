@@ -77,4 +77,16 @@ describe('queue registry', () => {
     expect(backfillJobId(mailboxId, 'B')).not.toContain(':');
     expect(emailProcessJobId(mailboxId)).not.toContain(':');
   });
+
+  it('validates mailbox-sync payloads and uses a colon-free job id', async () => {
+    const { mailboxSyncJobId, SYNC_JOB_OPTIONS } = await import('@peepo/core');
+    const mailboxId = '018f1a2b-3c4d-7e8f-9a0b-1c2d3e4f5a6b';
+    expect(parsePayload(QUEUES.mailboxSync.payload, job({ mailboxId }, 'mailbox-sync'))).toEqual({
+      mailboxId,
+    });
+    expect(mailboxSyncJobId(mailboxId)).toBe(`sync-${mailboxId}`);
+    expect(mailboxSyncJobId(mailboxId)).not.toContain(':');
+    expect(SYNC_JOB_OPTIONS.removeOnComplete).toBe(true);
+    expect(SYNC_JOB_OPTIONS.removeOnFail).toBe(true);
+  });
 });
