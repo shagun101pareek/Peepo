@@ -100,7 +100,8 @@ describe('Google HTTP client', () => {
       clientId: 'client',
       clientSecret: 'secret',
       fetch: async (input) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         calls.push(url);
         if (url.includes('/messages?')) {
           return jsonResponse(200, {

@@ -205,7 +205,12 @@ export function readListResult(body: unknown): GmailListResult {
       const row = item as Record<string, unknown>;
       const id = row['id'];
       const threadId = row['threadId'];
-      if (typeof id === 'string' && id.length > 0 && typeof threadId === 'string' && threadId.length > 0) {
+      if (
+        typeof id === 'string' &&
+        id.length > 0 &&
+        typeof threadId === 'string' &&
+        threadId.length > 0
+      ) {
         messages.push({ id, threadId });
       }
     }

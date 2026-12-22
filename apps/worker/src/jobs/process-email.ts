@@ -41,7 +41,10 @@ export function emailProcessProcessor(deps: ProcessEmailDeps) {
   };
 }
 
-export async function runProcessEmail(deps: ProcessEmailDeps, emailMessageId: string): Promise<void> {
+export async function runProcessEmail(
+  deps: ProcessEmailDeps,
+  emailMessageId: string,
+): Promise<void> {
   const row = await deps.db.emailMessage.findUnique({ where: { id: emailMessageId } });
   if (row === null) return;
   if (row.status === 'IGNORED' || row.status === 'PROCESSED' || row.status === 'NEEDS_REVIEW') {

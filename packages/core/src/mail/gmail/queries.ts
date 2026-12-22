@@ -23,13 +23,7 @@ export function backfillPassQuery(pass: BackfillPass, from: Date): string {
 }
 
 /** Labels that must not enter the pipeline even if Gmail returns them. */
-export const EXCLUDED_GMAIL_LABELS = new Set([
-  'SPAM',
-  'TRASH',
-  'DRAFT',
-  'SENT',
-  'CHAT',
-]);
+export const EXCLUDED_GMAIL_LABELS = new Set(['SPAM', 'TRASH', 'DRAFT', 'SENT', 'CHAT']);
 
 export function hasExcludedLabel(labelIds: readonly string[]): boolean {
   return labelIds.some((label) => EXCLUDED_GMAIL_LABELS.has(label));
