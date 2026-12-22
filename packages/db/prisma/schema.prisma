@@ -227,6 +227,8 @@ model MailboxConnection {
   backfillDays        Int?
   backfillFrom        DateTime? @db.Timestamptz
   backfillCompletedAt DateTime? @db.Timestamptz
+  backfillPass        String? // "A" | "B" while listing; null when idle/complete
+  backfillPageToken   String? // Gmail pageToken for crash-safe resume within a pass
 
   lastErrorCode  String?
   connectedAt    DateTime  @default(now()) @db.Timestamptz

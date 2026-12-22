@@ -11,6 +11,7 @@ import {
 import { createPrismaClient } from '@peepo/db';
 import { createApp } from './app.ts';
 import { createGoogleClient } from './google/client.ts';
+import { createApiQueues } from './queues.ts';
 import { closeRedis, createRedis } from './redis.ts';
 import { closeServer, listen } from './server.ts';
 
@@ -39,6 +40,7 @@ if (oauthSecret === undefined) {
   );
   process.exit(1);
 }
+const queues = createApiQueues(env.REDIS_URL);
 const server = await listen(
   createApp({
     env,
@@ -55,6 +57,7 @@ const server = await listen(
       ...(env.TOKEN_ENC_KEY_V2 === undefined ? {} : { v2: env.TOKEN_ENC_KEY_V2 }),
     }),
     oauthSecret,
+    queues,
   }),
   env.PORT,
 );
@@ -63,6 +66,7 @@ const shutdown = createShutdown({
   logger,
   steps: [
     { name: 'http', run: () => closeServer(server) },
+    { name: 'queues', run: () => queues.close() },
     { name: 'database', run: () => db.$disconnect() },
     { name: 'redis', run: () => closeRedis(redis) },
   ],

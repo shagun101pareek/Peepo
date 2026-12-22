@@ -51,8 +51,9 @@ matching, and the dashboard. Import is Phase 3 Part 1. Watch and history sync ar
   The settings page shows the name and email, not a Google avatar. `REAUTH_REQUIRED` shows the
   reconnect banner. Failures redirect with a short code; the pages map those codes to fixed copy.
 
-Connect does not set `syncCursor`, start a watch, or import mail. The history id is stored when
-Phase 3 Part 1 starts an import.
+Connect did not set `syncCursor`, start a watch, or import mail in Phase 2. Phase 3A
+([PHASE-3A.md](./PHASE-3A.md)) stores the history id and runs historical import. Watch and live
+history sync remain Phase 3B.
 
 ## Deviations
 

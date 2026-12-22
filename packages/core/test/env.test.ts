@@ -230,12 +230,30 @@ describe('api env', () => {
 });
 
 describe('worker env', () => {
-  it('needs only the shared variables', () => {
+  it('needs shared variables plus Google and token keys', () => {
     const env = loadEnv(workerEnvSchema, {
       NODE_ENV: 'test',
       DATABASE_URL: validDev.DATABASE_URL,
       REDIS_URL: 'rediss://cache.internal:6380',
+      GOOGLE_CLIENT_ID: DEV_GOOGLE_CLIENT_ID,
+      GOOGLE_CLIENT_SECRET: DEV_GOOGLE_CLIENT_SECRET,
+      TOKEN_ENC_KEY_V1: DEV_TOKEN_ENC_KEY_V1,
     });
     expect(env.REDIS_URL).toBe('rediss://cache.internal:6380');
+    expect(env.BACKFILL_DAYS).toBe(60);
+    expect(env.BACKFILL_MODE).toBe('full');
+  });
+});
+
+describe('backfill env', () => {
+  it('defaults BACKFILL_DAYS/MODE and rejects invalid days', () => {
+    expect(loadEnv(apiEnvSchema, validDev).BACKFILL_DAYS).toBe(60);
+    expect(loadEnv(apiEnvSchema, { ...validDev, BACKFILL_DAYS: '30' }).BACKFILL_DAYS).toBe(30);
+    expect(loadEnv(apiEnvSchema, { ...validDev, BACKFILL_MODE: 'priority' }).BACKFILL_MODE).toBe(
+      'priority',
+    );
+    expect(problemsOf(() => loadEnv(apiEnvSchema, { ...validDev, BACKFILL_DAYS: '45' }))[0]).toMatch(
+      /^BACKFILL_DAYS:/,
+    );
   });
 });

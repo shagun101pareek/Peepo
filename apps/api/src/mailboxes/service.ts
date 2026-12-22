@@ -1,21 +1,28 @@
 import {
-  GoogleApiError,
+  asBytes,
+  accessTokenForMailbox as accessTokenForMailboxCore,
+  backfillJobId,
+  createPrismaMailboxTokenStore,
   decryptToken,
   encryptToken,
   hasGmailReadonly,
+  MailboxReauthError,
   notFound,
+  type GoogleClient,
   type Logger,
+  type MailboxTokenDeps,
+  type OAuthTokenSet,
   type TokenKeyring,
 } from '@peepo/core';
 import { Prisma, type Db } from '@peepo/db';
 import type { MailboxConnectionView, MailboxSummary } from '@peepo/shared';
-import type { GoogleClient, OAuthTokenSet } from '../google/client.ts';
 import { OAuthFlowError } from '../auth/flow-error.ts';
+import { enqueueBackfill, type ApiQueues } from '../queues.ts';
+
+export { MailboxReauthError };
 
 /** v1 product limit. The database unique key on (userId, provider) enforces it under concurrency. */
 export const MAX_MAILBOXES_PER_USER = 1;
-
-const REFRESH_SKEW_MS = 60_000;
 
 export interface MailboxDeps {
   db: Db;
@@ -23,6 +30,27 @@ export interface MailboxDeps {
   tokenKeys: TokenKeyring;
   logger: Logger;
   now: () => Date;
+  queues?: ApiQueues;
+  backfillDays?: 30 | 60 | 90;
+  backfillMode?: 'full' | 'priority';
+}
+
+function tokenDeps(deps: MailboxDeps): MailboxTokenDeps {
+  return {
+    store: createPrismaMailboxTokenStore(deps.db),
+    google: deps.google,
+    tokenKeys: deps.tokenKeys,
+    logger: deps.logger,
+    now: deps.now,
+  };
+}
+
+export async function accessTokenForMailbox(
+  deps: MailboxDeps,
+  userId: string,
+  mailboxId: string,
+): Promise<string> {
+  return accessTokenForMailboxCore(tokenDeps(deps), userId, mailboxId);
 }
 
 export async function listMailboxes(db: Db, userId: string): Promise<MailboxConnectionView[]> {
@@ -60,6 +88,7 @@ export function summariesOf(rows: MailboxConnectionView[]): MailboxSummary[] {
 /**
  * Stores a Gmail consent on the user's single mailbox row.
  * A refresh token is required the first time. A later consent may omit one; the stored one is kept.
+ * When syncCursor is null, starts historical import after tokens are stored.
  */
 export async function connectGmail(
   deps: MailboxDeps,
@@ -106,6 +135,7 @@ export async function connectGmail(
 
   const now = deps.now();
   let createdId: string | undefined;
+  let mailboxId: string;
   try {
     const row =
       existing ??
@@ -119,6 +149,7 @@ export async function connectGmail(
         },
       }));
     if (!existing) createdId = row.id;
+    mailboxId = row.id;
     const access = encryptToken(tokens.accessToken, row.id, deps.tokenKeys);
     const refresh = encryptToken(refreshPlain, row.id, deps.tokenKeys);
     await deps.db.mailboxConnection.update({
@@ -147,80 +178,69 @@ export async function connectGmail(
     }
     throw err;
   }
+
+  const after = await deps.db.mailboxConnection.findUniqueOrThrow({ where: { id: mailboxId } });
+  if (after.syncCursor === null) {
+    await startMailboxImport(deps, userId, mailboxId, {});
+  } else if (after.backfillCompletedAt === null) {
+    await resumeMailboxImport(deps, mailboxId);
+  }
 }
 
-/** Returns a usable access token, refreshing it when it is missing or about to expire. */
-export async function accessTokenForMailbox(
+/** Starts or restarts a historical import for an owned mailbox. */
+export async function startMailboxImport(
   deps: MailboxDeps,
   userId: string,
   mailboxId: string,
-): Promise<string> {
+  options: { days?: 30 | 60 | 90 },
+): Promise<MailboxConnectionView> {
   const row = await deps.db.mailboxConnection.findFirst({ where: { id: mailboxId, userId } });
-  if (row === null || row.status === 'DISCONNECTED') throw notFound();
-  if (row.status === 'REAUTH_REQUIRED') throw new MailboxReauthError(row.id);
-  const fresh =
-    row.accessTokenEnc !== null &&
-    row.accessTokenExpiresAt !== null &&
-    row.accessTokenExpiresAt.getTime() - deps.now().getTime() > REFRESH_SKEW_MS;
-  if (fresh && row.accessTokenEnc) {
-    try {
-      return decryptToken(
-        Buffer.from(row.accessTokenEnc),
-        row.tokenKeyVersion,
-        row.id,
-        deps.tokenKeys,
-      );
-    } catch {
-      // The stored access token is unreadable. Fall through and try the refresh token.
-    }
+  if (row === null) throw notFound();
+  if (row.status !== 'ACTIVE') throw notFound();
+
+  const days = options.days ?? deps.backfillDays ?? 60;
+  const now = deps.now();
+  const backfillFrom = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+
+  let syncCursor = row.syncCursor;
+  if (syncCursor === null) {
+    const accessToken = await accessTokenForMailboxCore(tokenDeps(deps), userId, mailboxId);
+    const profile = await deps.google.gmailProfile(accessToken);
+    syncCursor = profile.historyId;
   }
-  if (row.refreshTokenEnc === null) {
-    await markReauth(deps, row.id, 'token_unreadable');
-    throw new MailboxReauthError(row.id);
+
+  await deps.db.mailboxConnection.update({
+    where: { id: mailboxId },
+    data: {
+      syncCursor,
+      backfillDays: days,
+      backfillFrom,
+      backfillCompletedAt: null,
+      backfillPass: 'A',
+      backfillPageToken: null,
+      syncState: 'SYNCING',
+      syncLeaseUntil: null,
+      lastErrorCode: null,
+    },
+  });
+
+  if (deps.queues) {
+    await enqueueBackfill(deps.queues, mailboxId, 'A');
   }
-  let refreshPlain: string;
-  try {
-    refreshPlain = decryptToken(
-      Buffer.from(row.refreshTokenEnc),
-      row.tokenKeyVersion,
-      row.id,
-      deps.tokenKeys,
-    );
-  } catch {
-    await markReauth(deps, row.id, 'token_unreadable');
-    throw new MailboxReauthError(row.id);
-  }
-  try {
-    const tokens = await deps.google.refresh(refreshPlain);
-    const access = encryptToken(tokens.accessToken, row.id, deps.tokenKeys);
-    const refresh = encryptToken(tokens.refreshToken ?? refreshPlain, row.id, deps.tokenKeys);
-    await deps.db.mailboxConnection.update({
-      where: { id: row.id },
-      data: {
-        accessTokenEnc: asBytes(access.ciphertext),
-        refreshTokenEnc: asBytes(refresh.ciphertext),
-        accessTokenExpiresAt: tokens.expiresAt,
-        tokenKeyVersion: access.keyVersion,
-        lastErrorCode: null,
-      },
-    });
-    return tokens.accessToken;
-  } catch (err) {
-    if (err instanceof GoogleApiError && err.kind === 'invalid_grant') {
-      deps.logger.info({ mailboxId: row.id }, 'gmail authorization revoked');
-      await markReauth(deps, row.id, 'invalid_grant');
-      throw new MailboxReauthError(row.id);
-    }
-    throw err;
-  }
+
+  return getMailbox(deps.db, userId, mailboxId);
 }
 
-export class MailboxReauthError extends Error {
-  readonly mailboxId: string;
-  constructor(mailboxId: string) {
-    super('Mailbox needs reconnecting');
-    this.name = 'MailboxReauthError';
-    this.mailboxId = mailboxId;
+async function resumeMailboxImport(deps: MailboxDeps, mailboxId: string): Promise<void> {
+  const row = await deps.db.mailboxConnection.findUnique({ where: { id: mailboxId } });
+  if (row === null || row.status !== 'ACTIVE' || row.backfillCompletedAt !== null) return;
+  const pass = row.backfillPass === 'B' ? 'B' : 'A';
+  await deps.db.mailboxConnection.update({
+    where: { id: mailboxId },
+    data: { syncState: 'SYNCING', backfillPass: pass },
+  });
+  if (deps.queues) {
+    await enqueueBackfill(deps.queues, mailboxId, pass);
   }
 }
 
@@ -229,11 +249,22 @@ export async function disconnectMailbox(
   deps: MailboxDeps,
   userId: string,
   id: string,
+  options: { purge?: boolean } = {},
 ): Promise<void> {
   const row = await deps.db.mailboxConnection.findFirst({ where: { id, userId } });
   if (row === null) throw notFound();
   const refresh = decryptRefresh(row, deps.tokenKeys);
   if (refresh) await deps.google.revoke(refresh);
+
+  if (options.purge) {
+    await deps.db.emailMessage.deleteMany({ where: { mailboxId: row.id, userId } });
+  }
+
+  if (deps.queues) {
+    await deps.queues.mailboxBackfill.remove(backfillJobId(row.id, 'A')).catch(() => undefined);
+    await deps.queues.mailboxBackfill.remove(backfillJobId(row.id, 'B')).catch(() => undefined);
+  }
+
   await deps.db.mailboxConnection.update({
     where: { id: row.id },
     data: {
@@ -244,14 +275,16 @@ export async function disconnectMailbox(
       disconnectedAt: deps.now(),
       lastErrorCode: null,
       scopes: [],
+      syncState: 'IDLE',
+      syncLeaseUntil: null,
+      backfillPass: null,
+      backfillPageToken: null,
     },
   });
 }
 
-function asBytes(value: Buffer): Uint8Array<ArrayBuffer> {
-  const copy = new Uint8Array(value.byteLength);
-  copy.set(value);
-  return copy;
+async function revokeGrant(google: GoogleClient, tokens: OAuthTokenSet): Promise<void> {
+  await google.revoke(tokens.refreshToken ?? tokens.accessToken);
 }
 
 function decryptRefresh(
@@ -264,27 +297,6 @@ function decryptRefresh(
   } catch {
     return null;
   }
-}
-
-async function revokeGrant(google: GoogleClient, tokens: OAuthTokenSet): Promise<void> {
-  await google.revoke(tokens.refreshToken ?? tokens.accessToken);
-}
-
-async function markReauth(
-  deps: MailboxDeps,
-  id: string,
-  code: 'invalid_grant' | 'token_unreadable',
-): Promise<void> {
-  await deps.db.mailboxConnection.update({
-    where: { id },
-    data: {
-      status: 'REAUTH_REQUIRED',
-      accessTokenEnc: null,
-      refreshTokenEnc: null,
-      accessTokenExpiresAt: null,
-      lastErrorCode: code,
-    },
-  });
 }
 
 const publicColumns = {
@@ -332,6 +344,17 @@ function toView(row: PublicRow): MailboxConnectionView {
       days: row.backfillDays,
       from: row.backfillFrom?.toISOString() ?? null,
       completedAt: row.backfillCompletedAt?.toISOString() ?? null,
+      state: backfillState(row),
     },
   };
 }
+
+function backfillState(row: {
+  backfillDays: number | null;
+  backfillCompletedAt: Date | null;
+}): 'not_started' | 'running' | 'completed' {
+  if (row.backfillCompletedAt !== null) return 'completed';
+  if (row.backfillDays !== null) return 'running';
+  return 'not_started';
+}
+

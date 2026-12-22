@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GoogleApiError } from '@peepo/core';
-import { createGoogleClient } from '../src/google/client.ts';
+import { GoogleApiError, createGoogleClient } from '@peepo/core';
 
 const NOW = new Date('2026-06-01T12:00:00.000Z');
 
@@ -93,5 +92,47 @@ describe('Google HTTP client', () => {
     });
     await expect(client.revoke('1//refresh')).resolves.toBeUndefined();
     expect(calls).toBe(3);
+  });
+
+  it('parses messages.list and metadata get responses', async () => {
+    const calls: string[] = [];
+    const client = createGoogleClient({
+      clientId: 'client',
+      clientSecret: 'secret',
+      fetch: async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        calls.push(url);
+        if (url.includes('/messages?')) {
+          return jsonResponse(200, {
+            messages: [{ id: 'm1', threadId: 't1' }],
+            nextPageToken: 'page-2',
+          });
+        }
+        return jsonResponse(200, {
+          id: 'm1',
+          threadId: 't1',
+          labelIds: ['INBOX'],
+          snippet: 'Hello',
+          internalDate: '1717200000000',
+          payload: {
+            headers: [
+              { name: 'From', value: 'Recruiter <jobs@greenhouse.io>' },
+              { name: 'Subject', value: 'Interview' },
+            ],
+          },
+        });
+      },
+    });
+    await expect(client.listMessages('ya29', { q: 'after:1' })).resolves.toEqual({
+      messages: [{ id: 'm1', threadId: 't1' }],
+      nextPageToken: 'page-2',
+    });
+    await expect(client.getMessageMetadata('ya29', 'm1')).resolves.toMatchObject({
+      id: 'm1',
+      snippet: 'Hello',
+      headers: { from: 'Recruiter <jobs@greenhouse.io>', subject: 'Interview' },
+    });
+    expect(calls[0]).toContain('q=after%3A1');
+    expect(calls[1]).toContain('format=metadata');
   });
 });

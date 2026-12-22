@@ -47,6 +47,29 @@ const googleCredential = z
   .max(256)
   .refine((value) => !/\s/.test(value), { error: 'must not contain whitespace' });
 
+const backfillDays = z.coerce
+  .number()
+  .int()
+  .refine((v) => v === 30 || v === 60 || v === 90, { error: 'must be 30, 60, or 90' })
+  .default(60);
+
+const backfillMode = z.enum(['full', 'priority']).default('full');
+
+const tokenKeyFields = {
+  /**
+   * AES-256-GCM key for mailbox tokens. Uppercase form of ARCHITECTURE.md's `TOKEN_ENC_KEY_v1`.
+   * `TOKEN_ENC_KEY_V2` is the rotation slot. New ciphertext uses `TOKEN_ENC_CURRENT_VERSION`.
+   */
+  TOKEN_ENC_KEY_V1: keyMaterial,
+  TOKEN_ENC_KEY_V2: keyMaterial.optional(),
+  TOKEN_ENC_CURRENT_VERSION: z.coerce.number().int().min(1).max(2).default(1),
+} as const;
+
+const googleCredentialFields = {
+  GOOGLE_CLIENT_ID: googleCredential,
+  GOOGLE_CLIENT_SECRET: googleCredential,
+} as const;
+
 const baseShape = {
   NODE_ENV: z.enum(['development', 'test', 'production']),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
@@ -57,6 +80,8 @@ const baseShape = {
     .string()
     .regex(/^[0-9a-f]{7,40}$/)
     .optional(),
+  BACKFILL_DAYS: backfillDays,
+  BACKFILL_MODE: backfillMode,
 };
 
 export const apiEnvSchema = z
@@ -70,34 +95,13 @@ export const apiEnvSchema = z
      */
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
     COOKIE_SECURE: booleanString,
-    /** OAuth client for sign-in. The secret never leaves the API process. */
-    GOOGLE_CLIENT_ID: googleCredential,
-    GOOGLE_CLIENT_SECRET: googleCredential,
-    /**
-     * AES-256-GCM key for mailbox tokens. Uppercase form of ARCHITECTURE.md's `TOKEN_ENC_KEY_v1`.
-     * `TOKEN_ENC_KEY_V2` is the rotation slot. New ciphertext uses `TOKEN_ENC_CURRENT_VERSION`.
-     */
-    TOKEN_ENC_KEY_V1: keyMaterial,
-    TOKEN_ENC_KEY_V2: keyMaterial.optional(),
-    TOKEN_ENC_CURRENT_VERSION: z.coerce.number().int().min(1).max(2).default(1),
+    ...googleCredentialFields,
+    ...tokenKeyFields,
     /** HMAC key for the OAuth state cookie. Separate from the token encryption key. */
     OAUTH_COOKIE_SECRET: keyMaterial,
   })
   .superRefine((env, ctx) => {
-    if (env.TOKEN_ENC_CURRENT_VERSION === 2 && env.TOKEN_ENC_KEY_V2 === undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['TOKEN_ENC_KEY_V2'],
-        message: 'is required when TOKEN_ENC_CURRENT_VERSION is 2',
-      });
-    }
-    if (env.TOKEN_ENC_KEY_V2 !== undefined && env.TOKEN_ENC_KEY_V2 === env.TOKEN_ENC_KEY_V1) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['TOKEN_ENC_KEY_V2'],
-        message: 'must differ from TOKEN_ENC_KEY_V1',
-      });
-    }
+    refineTokenKeys(env, ctx);
     if (env.OAUTH_COOKIE_SECRET === env.TOKEN_ENC_KEY_V1) {
       ctx.addIssue({
         code: 'custom',
@@ -120,35 +124,86 @@ export const apiEnvSchema = z
         message: 'must use https in production',
       });
     }
-    for (const [name, value, placeholder] of [
-      ['TOKEN_ENC_KEY_V1', env.TOKEN_ENC_KEY_V1, DEV_TOKEN_ENC_KEY_V1],
-      ['OAUTH_COOKIE_SECRET', env.OAUTH_COOKIE_SECRET, DEV_OAUTH_COOKIE_SECRET],
-      ['GOOGLE_CLIENT_ID', env.GOOGLE_CLIENT_ID, DEV_GOOGLE_CLIENT_ID],
-      ['GOOGLE_CLIENT_SECRET', env.GOOGLE_CLIENT_SECRET, DEV_GOOGLE_CLIENT_SECRET],
-    ] as const) {
-      if (value === placeholder) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [name],
-          message: 'must not be the local development placeholder',
-        });
-      }
-    }
-    if (
-      env.TOKEN_ENC_KEY_V2 === DEV_TOKEN_ENC_KEY_V1 ||
-      env.TOKEN_ENC_KEY_V2 === DEV_OAUTH_COOKIE_SECRET
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['TOKEN_ENC_KEY_V2'],
-        message: 'must not be a local development placeholder',
-      });
-    }
+    rejectDevPlaceholders(env, ctx, true);
   });
 export type ApiEnv = z.infer<typeof apiEnvSchema>;
 
-export const workerEnvSchema = z.object({ ...baseShape });
+export const workerEnvSchema = z
+  .object({
+    ...baseShape,
+    ...googleCredentialFields,
+    ...tokenKeyFields,
+  })
+  .superRefine((env, ctx) => {
+    refineTokenKeys(env, ctx);
+    if (env.NODE_ENV !== 'production') return;
+    rejectDevPlaceholders(env, ctx, false);
+  });
 export type WorkerEnv = z.infer<typeof workerEnvSchema>;
+
+function refineTokenKeys(
+  env: {
+    TOKEN_ENC_CURRENT_VERSION: number;
+    TOKEN_ENC_KEY_V1: string;
+    TOKEN_ENC_KEY_V2?: string;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (env.TOKEN_ENC_CURRENT_VERSION === 2 && env.TOKEN_ENC_KEY_V2 === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['TOKEN_ENC_KEY_V2'],
+      message: 'is required when TOKEN_ENC_CURRENT_VERSION is 2',
+    });
+  }
+  if (env.TOKEN_ENC_KEY_V2 !== undefined && env.TOKEN_ENC_KEY_V2 === env.TOKEN_ENC_KEY_V1) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['TOKEN_ENC_KEY_V2'],
+      message: 'must differ from TOKEN_ENC_KEY_V1',
+    });
+  }
+}
+
+function rejectDevPlaceholders(
+  env: {
+    TOKEN_ENC_KEY_V1: string;
+    TOKEN_ENC_KEY_V2?: string;
+    GOOGLE_CLIENT_ID: string;
+    GOOGLE_CLIENT_SECRET: string;
+    OAUTH_COOKIE_SECRET?: string;
+  },
+  ctx: z.RefinementCtx,
+  includeOauthCookie: boolean,
+): void {
+  const checks: Array<readonly [string, string, string]> = [
+    ['TOKEN_ENC_KEY_V1', env.TOKEN_ENC_KEY_V1, DEV_TOKEN_ENC_KEY_V1],
+    ['GOOGLE_CLIENT_ID', env.GOOGLE_CLIENT_ID, DEV_GOOGLE_CLIENT_ID],
+    ['GOOGLE_CLIENT_SECRET', env.GOOGLE_CLIENT_SECRET, DEV_GOOGLE_CLIENT_SECRET],
+  ];
+  if (includeOauthCookie && env.OAUTH_COOKIE_SECRET !== undefined) {
+    checks.push(['OAUTH_COOKIE_SECRET', env.OAUTH_COOKIE_SECRET, DEV_OAUTH_COOKIE_SECRET]);
+  }
+  for (const [name, value, placeholder] of checks) {
+    if (value === placeholder) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [name],
+        message: 'must not be the local development placeholder',
+      });
+    }
+  }
+  if (
+    env.TOKEN_ENC_KEY_V2 === DEV_TOKEN_ENC_KEY_V1 ||
+    env.TOKEN_ENC_KEY_V2 === DEV_OAUTH_COOKIE_SECRET
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['TOKEN_ENC_KEY_V2'],
+      message: 'must not be a local development placeholder',
+    });
+  }
+}
 
 export class ConfigError extends Error {
   readonly problems: string[];

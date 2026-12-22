@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { QueueEvents } from 'bullmq';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  DEV_GOOGLE_CLIENT_ID,
+  DEV_GOOGLE_CLIENT_SECRET,
+  DEV_TOKEN_ENC_KEY_V1,
+  createGoogleClient,
+  createTokenKeyring,
+} from '@peepo/core';
 import { createPrismaClient } from '@peepo/db';
 import { captureLogger, integrationEnv, waitFor } from '@peepo/testkit';
 import { runCleanup } from '../src/jobs/cleanup.ts';
@@ -10,6 +17,21 @@ import { createWorkerRuntime, type WorkerRuntime } from '../src/runtime.ts';
 const { databaseUrl, redisUrl } = integrationEnv();
 const db = createPrismaClient({ databaseUrl, maxConnections: 4 });
 const HOUR = 3_600_000;
+
+function runtimeDeps(prefix: string) {
+  return {
+    db,
+    logger: captureLogger('worker-test').logger,
+    redisUrl,
+    prefix,
+    google: createGoogleClient({
+      clientId: DEV_GOOGLE_CLIENT_ID,
+      clientSecret: DEV_GOOGLE_CLIENT_SECRET,
+    }),
+    tokenKeys: createTokenKeyring({ currentVersion: 1, v1: DEV_TOKEN_ENC_KEY_V1 }),
+    backfillMode: 'full' as const,
+  };
+}
 
 async function seed() {
   const user = await db.user.create({
@@ -53,12 +75,7 @@ describe('cleanup job through BullMQ and Redis', () => {
 
   beforeEach(async () => {
     prefix = `test-${randomUUID()}`; // isolates this test's queues in Redis
-    runtime = createWorkerRuntime({
-      db,
-      logger: captureLogger('worker-test').logger,
-      redisUrl,
-      prefix,
-    });
+    runtime = createWorkerRuntime(runtimeDeps(prefix));
     events = new QueueEvents(QUEUES.cleanup.name, { connection: { url: redisUrl }, prefix });
     await events.waitUntilReady();
     await runtime.start();
@@ -80,7 +97,10 @@ describe('cleanup job through BullMQ and Redis', () => {
   });
 
   it('registers the daily schedule once, however many times the worker starts', async () => {
-    const again = createWorkerRuntime({ db, logger: captureLogger().logger, redisUrl, prefix });
+    const again = createWorkerRuntime({
+      ...runtimeDeps(prefix),
+      logger: captureLogger().logger,
+    });
     extra.push(again);
     await again.start();
     const schedulers = await runtime.queues.cleanup.getJobSchedulers();
@@ -125,6 +145,9 @@ describe('cleanup job through BullMQ and Redis', () => {
     await closing;
     expect(await sessionIds()).toEqual([live.id]); // the job completed its work
     // Reopen so afterEach can clean up this test's queue.
-    runtime = createWorkerRuntime({ db, logger: captureLogger().logger, redisUrl, prefix });
+    runtime = createWorkerRuntime({
+      ...runtimeDeps(prefix),
+      logger: captureLogger().logger,
+    });
   });
 });

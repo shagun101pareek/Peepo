@@ -38,6 +38,8 @@ export interface AuthRouteDeps {
   secure: boolean;
   logger: MailboxDeps['logger'];
   now: () => Date;
+  /** Shared with mailbox routes so connect can start import. */
+  mailboxDeps?: MailboxDeps;
 }
 
 /** Browser sign-in and sign-out. Failures redirect with a short code; they do not return Google's text. */
@@ -76,7 +78,7 @@ export function authRouter(deps: AuthRouteDeps): Router {
 /** Gmail consent. Mounted under `/mailboxes` so the connect URL matches the architecture. */
 export function gmailConnectRouter(deps: AuthRouteDeps): Router {
   const router = Router();
-  const mailboxDeps: MailboxDeps = {
+  const mailboxDeps: MailboxDeps = deps.mailboxDeps ?? {
     db: deps.db,
     google: deps.google,
     tokenKeys: deps.tokenKeys,

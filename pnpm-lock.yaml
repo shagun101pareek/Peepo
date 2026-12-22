@@ -227,15 +227,24 @@ importers:
 
   apps/api:
     dependencies:
+      '@peepo/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@peepo/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@peepo/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@prisma/adapter-pg':
         specifier: 7.10.1
         version: 7.10.1
       '@prisma/client':
         specifier: 7.10.1
         version: 7.10.1(prisma@7.10.1(@types/node@24.19.5)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3))(typescript@6.0.3)
+      bullmq:
+        specifier: 6.7.13
+        version: 6.7.13(ioredis@6.1.1)(pg@8.23.1)
       express:
         specifier: 5.3.0
         version: 5.3.0
@@ -261,12 +270,6 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@peepo/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@peepo/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       '@peepo/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
@@ -352,6 +355,12 @@ importers:
 
   apps/worker:
     dependencies:
+      '@peepo/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@peepo/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@prisma/adapter-pg':
         specifier: 7.10.1
         version: 7.10.1
@@ -371,12 +380,6 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@peepo/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@peepo/db':
-        specifier: workspace:*
-        version: link:../../packages/db
       '@peepo/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit
@@ -386,6 +389,9 @@ importers:
       '@peepo/shared':
         specifier: workspace:*
         version: link:../shared
+      google-auth-library:
+        specifier: 11.4.1
+        version: 11.4.1
       pino:
         specifier: 10.4.0
         version: 10.4.0

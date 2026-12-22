@@ -37,9 +37,9 @@ removing Peepo in their Google account settings) is handled in production.
    Existing applications stay visible and editable once the dashboard exists.
 5. The user clicks **Reconnect** and approves the Google consent screen again (the same
    "unverified app" warning appears).
-6. Resuming sync from the stored history checkpoint is Phase 3 Part 2. Part 1 only records the
-   history id at the start of the first import. Duplicates stay impossible because emails are
-   keyed by Gmail message id.
+6. Phase 3A records the history id and runs historical import on connect. Resuming *live* sync
+   from the stored checkpoint after reconnect is Phase 3B. Duplicates stay impossible because
+   emails are keyed by Gmail message id.
 
 The user loses no data, only freshness, until they reconnect.
 

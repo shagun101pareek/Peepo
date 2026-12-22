@@ -20,6 +20,8 @@ const env = {
   GIT_COMMIT: 'abc1234',
   COOKIE_SECURE: false,
   GOOGLE_CLIENT_ID: material.clientId,
+  BACKFILL_DAYS: 60 as const,
+  BACKFILL_MODE: 'full' as const,
 };
 
 function build() {
