@@ -64,10 +64,7 @@ class FakeGmail implements GoogleClient {
     const prior = pages.findIndex((p) => p.nextPageToken === input.pageToken);
     return pages[prior + 1] ?? { messages: [], nextPageToken: null };
   }
-  async getMessageMetadata(
-    _accessToken: string,
-    messageId: string,
-  ): Promise<GmailMessageMetadata> {
+  async getMessageMetadata(_accessToken: string, messageId: string): Promise<GmailMessageMetadata> {
     const result = this.metadata.get(messageId);
     if (result === undefined) throw new GoogleApiError('not_found', 404);
     if (result instanceof GoogleApiError) throw result;
@@ -111,11 +108,7 @@ async function seedMailbox(options?: { pass?: 'A' | 'B'; pageToken?: string }) {
   return { user, mailbox };
 }
 
-function meta(
-  id: string,
-  from: string,
-  subject: string,
-): GmailMessageMetadata {
+function meta(id: string, from: string, subject: string): GmailMessageMetadata {
   return {
     id,
     threadId: `t-${id}`,
@@ -389,9 +382,7 @@ describe('mailbox backfill + email-process', () => {
       where: { id: mailbox.id },
       data: { status: 'DISCONNECTED', refreshTokenEnc: null, accessTokenEnc: null },
     });
-    google.listPages.set('A', [
-      { messages: [{ id: 'x', threadId: 't' }], nextPageToken: null },
-    ]);
+    google.listPages.set('A', [{ messages: [{ id: 'x', threadId: 't' }], nextPageToken: null }]);
     const job = await runtime.queues.mailboxBackfill.add(
       QUEUES.mailboxBackfill.name,
       { mailboxId: mailbox.id, pass: 'A' },

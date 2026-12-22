@@ -514,9 +514,9 @@ describe('Google sign-in and Gmail connect', () => {
     expect(restarted.status).toBe(202);
     expect(restarted.body.mailbox.backfill.days).toBe(30);
     expect(restarted.body.mailbox.backfill.state).toBe('running');
-    expect((await db.mailboxConnection.findUniqueOrThrow({ where: { id: row.id } })).backfillDays).toBe(
-      30,
-    );
+    expect(
+      (await db.mailboxConnection.findUniqueOrThrow({ where: { id: row.id } })).backfillDays,
+    ).toBe(30);
 
     const purged = await request(signed.app)
       .delete(`/api/v1/mailboxes/${row.id}?purge=true`)
@@ -524,9 +524,9 @@ describe('Google sign-in and Gmail connect', () => {
       .set('Origin', APP_ORIGIN);
     expect(purged.status).toBe(204);
     expect(await db.emailMessage.count({ where: { mailboxId: row.id } })).toBe(0);
-    expect(
-      (await db.mailboxConnection.findUniqueOrThrow({ where: { id: row.id } })).status,
-    ).toBe('DISCONNECTED');
+    expect((await db.mailboxConnection.findUniqueOrThrow({ where: { id: row.id } })).status).toBe(
+      'DISCONNECTED',
+    );
   });
 
   it('keeps one mailbox per user and per Gmail address', async () => {

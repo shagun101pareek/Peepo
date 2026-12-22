@@ -357,4 +357,3 @@ function backfillState(row: {
   if (row.backfillDays !== null) return 'running';
   return 'not_started';
 }
-

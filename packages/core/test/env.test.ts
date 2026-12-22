@@ -252,8 +252,8 @@ describe('backfill env', () => {
     expect(loadEnv(apiEnvSchema, { ...validDev, BACKFILL_MODE: 'priority' }).BACKFILL_MODE).toBe(
       'priority',
     );
-    expect(problemsOf(() => loadEnv(apiEnvSchema, { ...validDev, BACKFILL_DAYS: '45' }))[0]).toMatch(
-      /^BACKFILL_DAYS:/,
-    );
+    expect(
+      problemsOf(() => loadEnv(apiEnvSchema, { ...validDev, BACKFILL_DAYS: '45' }))[0],
+    ).toMatch(/^BACKFILL_DAYS:/);
   });
 });

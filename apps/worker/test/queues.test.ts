@@ -50,13 +50,22 @@ describe('queue registry', () => {
   it('validates backfill and email-process payloads', () => {
     const mailboxId = '018f1a2b-3c4d-7e8f-9a0b-1c2d3e4f5a6b';
     expect(
-      parsePayload(QUEUES.mailboxBackfill.payload, job({ mailboxId, pass: 'A' }, 'mailbox-backfill')),
+      parsePayload(
+        QUEUES.mailboxBackfill.payload,
+        job({ mailboxId, pass: 'A' }, 'mailbox-backfill'),
+      ),
     ).toEqual({ mailboxId, pass: 'A' });
     expect(
-      parsePayload(QUEUES.emailProcess.payload, job({ emailMessageId: mailboxId }, 'email-process')),
+      parsePayload(
+        QUEUES.emailProcess.payload,
+        job({ emailMessageId: mailboxId }, 'email-process'),
+      ),
     ).toEqual({ emailMessageId: mailboxId });
     expect(() =>
-      parsePayload(QUEUES.mailboxBackfill.payload, job({ mailboxId, pass: 'C' }, 'mailbox-backfill')),
+      parsePayload(
+        QUEUES.mailboxBackfill.payload,
+        job({ mailboxId, pass: 'C' }, 'mailbox-backfill'),
+      ),
     ).toThrow(UnrecoverableError);
   });
 

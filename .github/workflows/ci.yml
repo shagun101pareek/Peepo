@@ -144,7 +144,10 @@ jobs:
             -e TOKEN_ENC_KEY_V1="$enc_key" -e OAUTH_COOKIE_SECRET="$oauth_secret" \
             -e GOOGLE_CLIENT_ID=ci-google-client -e GOOGLE_CLIENT_SECRET=ci-google-secret \
             peepo-api:ci
-          docker run -d --name worker $common peepo-worker:ci
+          docker run -d --name worker $common \
+            -e TOKEN_ENC_KEY_V1="$enc_key" \
+            -e GOOGLE_CLIENT_ID=ci-google-client -e GOOGLE_CLIENT_SECRET=ci-google-secret \
+            peepo-worker:ci
       - name: api reports ready
         run: |
           for i in $(seq 1 30); do

@@ -18,3 +18,7 @@ overrides:
   # GHSA-7589-6fvf-x4pw (high, ReDoS in effect <=3.22.0). prisma@7.10.1 pins effect@3.20.0 via
   # @prisma/config. Same major, patched release. Remove when Prisma ships a fixed pin.
   '@prisma/config>effect': 3.22.6
+  # GHSA-f763-mv98-7rv9 (high, SQL injection in mysql2 <=3.24.6). prisma@7.10.1 pins mysql2@3.24.4.
+  # Peepo uses Postgres only; mysql2 is a Prisma transitive dependency. Same major, patched
+  # release. Remove when Prisma ships a fixed pin.
+  'prisma>mysql2': 3.25.0

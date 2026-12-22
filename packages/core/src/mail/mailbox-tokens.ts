@@ -134,9 +134,7 @@ export function asBytes(value: Buffer): Uint8Array<ArrayBuffer> {
 /** Prisma-backed store used by api and worker. */
 export function createPrismaMailboxTokenStore(db: {
   mailboxConnection: {
-    findFirst(args: {
-      where: { id: string; userId: string };
-    }): Promise<MailboxTokenRow | null>;
+    findFirst(args: { where: { id: string; userId: string } }): Promise<MailboxTokenRow | null>;
     findUnique(args: { where: { id: string } }): Promise<MailboxTokenRow | null>;
     update(args: { where: { id: string }; data: Record<string, unknown> }): Promise<unknown>;
   };
