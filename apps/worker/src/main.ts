@@ -33,6 +33,8 @@ const runtime = createWorkerRuntime({
   google: googleFromEnv(env),
   tokenKeys: tokenKeyringFromEnv(env),
   backfillMode: env.BACKFILL_MODE,
+  pubsubTopic: env.GMAIL_PUBSUB_TOPIC,
+  sweepEveryMs: env.SYNC_SWEEP_EVERY_MS ?? (env.NODE_ENV === 'production' ? 15 * 60_000 : 60_000),
 });
 
 const shutdown = createShutdown({

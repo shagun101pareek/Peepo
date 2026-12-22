@@ -3,7 +3,7 @@
 Tracks job applications automatically from a connected Gmail inbox.
 
 - Design and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (the agreed baseline is §19)
-- Current phase: [docs/phases/PHASE-3A.md](docs/phases/PHASE-3A.md) (historical import). Prior: [PHASE-2.md](docs/phases/PHASE-2.md), [PHASE-1.md](docs/phases/PHASE-1.md)
+- Current phase: [docs/phases/PHASE-3B.md](docs/phases/PHASE-3B.md) (real-time Gmail sync). Prior: [PHASE-3A.md](docs/phases/PHASE-3A.md), [PHASE-2.md](docs/phases/PHASE-2.md), [PHASE-1.md](docs/phases/PHASE-1.md)
 - Google OAuth testing mode and the weekly reconnect: [docs/google-oauth-testing-mode.md](docs/google-oauth-testing-mode.md)
 - GitHub repository settings and branch protection: [docs/github-setup.md](docs/github-setup.md)
 

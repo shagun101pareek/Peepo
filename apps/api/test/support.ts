@@ -41,6 +41,9 @@ export function unusedGoogle(): GoogleClient {
     gmailProfile: fail,
     listMessages: fail,
     getMessageMetadata: fail,
+    listHistory: fail,
+    watchMailbox: fail,
+    stopMailbox: fail,
     revoke: async () => undefined,
   };
 }

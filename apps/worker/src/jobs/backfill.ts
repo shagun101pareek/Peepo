@@ -6,11 +6,13 @@ import {
   GoogleApiError,
   MailboxReauthError,
   QUEUES,
+  SYNC_JOB_OPTIONS,
   accessTokenForMailboxId,
   backfillJobId,
   backfillPassQuery,
   createPrismaMailboxTokenStore,
   emailProcessJobId,
+  mailboxSyncJobId,
   type BackfillPass,
   type GoogleClient,
   type Logger,
@@ -18,6 +20,7 @@ import {
   type TokenKeyring,
 } from '@peepo/core';
 import type { Db } from '@peepo/db';
+import { enqueueStableJob } from '../enqueue.ts';
 import { parsePayload } from '../queues.ts';
 
 const LEASE_MS = 2 * 60_000;
@@ -31,6 +34,7 @@ export interface BackfillDeps {
   now: () => Date;
   emailProcess: Queue;
   mailboxBackfill: Queue;
+  mailboxSync: Queue;
   backfillMode: 'full' | 'priority';
 }
 
@@ -140,6 +144,12 @@ export async function runBackfill(
     }
 
     await completeBackfill(deps.db, mailboxId, deps.now());
+    await enqueueStableJob(
+      deps.mailboxSync,
+      QUEUES.mailboxSync.name,
+      { mailboxId },
+      { jobId: mailboxSyncJobId(mailboxId), ...SYNC_JOB_OPTIONS },
+    );
   } catch (err) {
     if (err instanceof MailboxReauthError) {
       throw new UnrecoverableError('mailbox reauth required');

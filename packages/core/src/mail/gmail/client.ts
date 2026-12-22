@@ -7,13 +7,19 @@ import {
 } from '../../auth/google-url.ts';
 import { readGoogleIdentity, type GoogleIdentity } from '../../auth/identity.ts';
 import { GoogleApiError } from '../google-error.ts';
-import { postForm, requestJson, throwIfNotOk } from './http.ts';
-import type {
-  GmailListResult,
-  GmailListedMessage,
-  GmailMessageMetadata,
-  GmailProfile,
-  OAuthTokenSet,
+import { postForm, postJson, requestJson, throwIfNotOk } from './http.ts';
+import {
+  GMAIL_HISTORY_TYPES,
+  type GmailHistoryLabelChange,
+  type GmailHistoryListResult,
+  type GmailHistoryMessage,
+  type GmailHistoryRecord,
+  type GmailListResult,
+  type GmailListedMessage,
+  type GmailMessageMetadata,
+  type GmailProfile,
+  type GmailWatchResult,
+  type OAuthTokenSet,
 } from './types.ts';
 
 /**
@@ -35,6 +41,12 @@ export interface GoogleClient {
     input: { q: string; pageToken?: string | null; maxResults?: number },
   ): Promise<GmailListResult>;
   getMessageMetadata(accessToken: string, messageId: string): Promise<GmailMessageMetadata>;
+  listHistory(
+    accessToken: string,
+    input: { startHistoryId: string; pageToken?: string | null; maxResults?: number },
+  ): Promise<GmailHistoryListResult>;
+  watchMailbox(accessToken: string, input: { topicName: string }): Promise<GmailWatchResult>;
+  stopMailbox(accessToken: string): Promise<void>;
   revoke(token: string): Promise<void>;
 }
 
@@ -144,6 +156,41 @@ export function createGoogleClient(options: {
       );
       throwIfNotOk(status, json);
       return readMessageMetadata(json);
+    },
+
+    async listHistory(accessToken, input) {
+      const params = new URLSearchParams({
+        startHistoryId: input.startHistoryId,
+        maxResults: String(input.maxResults ?? 100),
+      });
+      if (input.pageToken) params.set('pageToken', input.pageToken);
+      for (const historyType of GMAIL_HISTORY_TYPES) params.append('historyTypes', historyType);
+      const { status, json } = await requestJson(
+        fetchImpl,
+        `${GMAIL_API}/history?${params.toString()}`,
+        { headers: bearer(accessToken) },
+      );
+      throwIfNotOk(status, json);
+      return readHistoryList(json);
+    },
+
+    async watchMailbox(accessToken, input) {
+      const { status, json } = await postJson(fetchImpl, `${GMAIL_API}/watch`, accessToken, {
+        topicName: input.topicName,
+        labelIds: [],
+      });
+      throwIfNotOk(status, json);
+      return readWatchResult(json);
+    },
+
+    async stopMailbox(accessToken) {
+      try {
+        const { status, json } = await postJson(fetchImpl, `${GMAIL_API}/stop`, accessToken, {});
+        if (status !== 200) throwIfNotOk(status, json);
+      } catch (err) {
+        if (err instanceof GoogleApiError) throw err;
+        throw new GoogleApiError('transient', 0);
+      }
     },
 
     async revoke(token) {
@@ -256,6 +303,97 @@ export function readMessageMetadata(body: unknown): GmailMessageMetadata {
       autoSubmitted: headerMap.get('auto-submitted') ?? null,
     },
   };
+}
+
+export function readHistoryList(body: unknown): GmailHistoryListResult {
+  if (typeof body !== 'object' || body === null) throw new GoogleApiError('permanent', 200);
+  const record = body as Record<string, unknown>;
+  const historyId = record['historyId'];
+  if (typeof historyId !== 'string' || historyId.length === 0) {
+    throw new GoogleApiError('permanent', 200);
+  }
+  const raw = record['history'];
+  const history: GmailHistoryRecord[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const parsed = readHistoryRecord(item);
+      if (parsed !== null) history.push(parsed);
+    }
+  }
+  const next = record['nextPageToken'];
+  return {
+    history,
+    nextPageToken: typeof next === 'string' && next.length > 0 ? next : null,
+    historyId,
+  };
+}
+
+export function readWatchResult(body: unknown): GmailWatchResult {
+  if (typeof body !== 'object' || body === null) throw new GoogleApiError('permanent', 200);
+  const record = body as Record<string, unknown>;
+  const historyId = record['historyId'];
+  const expiration = record['expiration'];
+  if (typeof historyId !== 'string' || historyId.length === 0) {
+    throw new GoogleApiError('permanent', 200);
+  }
+  if (typeof expiration !== 'string' || !/^\d+$/.test(expiration)) {
+    throw new GoogleApiError('permanent', 200);
+  }
+  return { historyId, expiration: new Date(Number(expiration)) };
+}
+
+function readHistoryRecord(item: unknown): GmailHistoryRecord | null {
+  if (typeof item !== 'object' || item === null) return null;
+  const row = item as Record<string, unknown>;
+  const id = row['id'];
+  if (typeof id !== 'string' || id.length === 0) return null;
+  return {
+    id,
+    messagesAdded: readMessageWraps(row['messagesAdded']),
+    messagesDeleted: readMessageWraps(row['messagesDeleted']),
+    labelsAdded: readLabelChanges(row['labelsAdded']),
+    labelsRemoved: readLabelChanges(row['labelsRemoved']),
+  };
+}
+
+function readMessageWraps(raw: unknown): { message: GmailHistoryMessage }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { message: GmailHistoryMessage }[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) continue;
+    const message = readHistoryMessage((item as Record<string, unknown>)['message']);
+    if (message !== null) out.push({ message });
+  }
+  return out;
+}
+
+function readLabelChanges(raw: unknown): GmailHistoryLabelChange[] {
+  if (!Array.isArray(raw)) return [];
+  const out: GmailHistoryLabelChange[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) continue;
+    const row = item as Record<string, unknown>;
+    const message = readHistoryMessage(row['message']);
+    if (message === null) continue;
+    const labelIds = Array.isArray(row['labelIds'])
+      ? row['labelIds'].filter((v): v is string => typeof v === 'string')
+      : [];
+    out.push({ message, labelIds });
+  }
+  return out;
+}
+
+function readHistoryMessage(raw: unknown): GmailHistoryMessage | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const row = raw as Record<string, unknown>;
+  const id = row['id'];
+  const threadId = row['threadId'];
+  if (typeof id !== 'string' || id.length === 0) return null;
+  if (typeof threadId !== 'string' || threadId.length === 0) return null;
+  const labelIds = Array.isArray(row['labelIds'])
+    ? row['labelIds'].filter((v): v is string => typeof v === 'string')
+    : [];
+  return { id, threadId, labelIds };
 }
 
 function readHeaderMap(payload: unknown): Map<string, string> {

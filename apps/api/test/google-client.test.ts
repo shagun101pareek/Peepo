@@ -136,4 +136,141 @@ describe('Google HTTP client', () => {
     expect(calls[0]).toContain('q=after%3A1');
     expect(calls[1]).toContain('format=metadata');
   });
+
+  it('requests history.list with typed historyTypes and parses the verified response fields', async () => {
+    const calls: string[] = [];
+    const client = createGoogleClient({
+      clientId: 'client',
+      clientSecret: 'secret',
+      fetch: async (input) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        calls.push(url);
+        return jsonResponse(200, {
+          history: [
+            {
+              id: '10808996',
+              messages: [{ id: 'ignored', threadId: 'ignored-thread' }],
+              messagesAdded: [
+                {
+                  message: {
+                    id: 'm-added',
+                    threadId: 't-added',
+                    labelIds: ['INBOX'],
+                  },
+                },
+              ],
+              messagesDeleted: [{ message: { id: 'm-deleted', threadId: 't-deleted' } }],
+              labelsAdded: [
+                {
+                  message: { id: 'm-label-add', threadId: 't-label-add', labelIds: ['INBOX'] },
+                  labelIds: ['INBOX'],
+                },
+              ],
+              labelsRemoved: [
+                {
+                  message: { id: 'm-label-rm', threadId: 't-label-rm' },
+                  labelIds: ['TRASH'],
+                },
+              ],
+            },
+          ],
+          nextPageToken: 'page-2',
+          historyId: '10809011',
+        });
+      },
+    });
+    await expect(
+      client.listHistory('ya29', { startHistoryId: '100', pageToken: 'page-1' }),
+    ).resolves.toEqual({
+      history: [
+        {
+          id: '10808996',
+          messagesAdded: [{ message: { id: 'm-added', threadId: 't-added', labelIds: ['INBOX'] } }],
+          messagesDeleted: [{ message: { id: 'm-deleted', threadId: 't-deleted', labelIds: [] } }],
+          labelsAdded: [
+            {
+              message: { id: 'm-label-add', threadId: 't-label-add', labelIds: ['INBOX'] },
+              labelIds: ['INBOX'],
+            },
+          ],
+          labelsRemoved: [
+            {
+              message: { id: 'm-label-rm', threadId: 't-label-rm', labelIds: [] },
+              labelIds: ['TRASH'],
+            },
+          ],
+        },
+      ],
+      nextPageToken: 'page-2',
+      historyId: '10809011',
+    });
+    expect(calls[0]).toContain('startHistoryId=100');
+    expect(calls[0]).toContain('pageToken=page-1');
+    expect(calls[0]).toContain('historyTypes=messageAdded');
+    expect(calls[0]).toContain('historyTypes=messageDeleted');
+    expect(calls[0]).toContain('historyTypes=labelAdded');
+    expect(calls[0]).toContain('historyTypes=labelRemoved');
+  });
+
+  it('treats a missing history array as no changes and maps history 404 to not_found', async () => {
+    let call = 0;
+    const client = createGoogleClient({
+      clientId: 'client',
+      clientSecret: 'secret',
+      fetch: async () => {
+        call += 1;
+        if (call === 1) return jsonResponse(200, { historyId: '200' });
+        return jsonResponse(404, { error: { code: 404, message: 'notFound' } });
+      },
+    });
+    await expect(client.listHistory('ya29', { startHistoryId: '100' })).resolves.toEqual({
+      history: [],
+      nextPageToken: null,
+      historyId: '200',
+    });
+    await expect(client.listHistory('ya29', { startHistoryId: '1' })).rejects.toMatchObject({
+      kind: 'not_found',
+      status: 404,
+    });
+  });
+
+  it('registers a watch with an empty label filter and parses expiration without treating historyId as a cursor', async () => {
+    const bodies: unknown[] = [];
+    const client = createGoogleClient({
+      clientId: 'client',
+      clientSecret: 'secret',
+      fetch: async (_input, init) => {
+        const raw = typeof init?.body === 'string' ? init.body : '{}';
+        bodies.push(JSON.parse(raw));
+        return jsonResponse(200, { historyId: '999', expiration: '1431990098200' });
+      },
+    });
+    await expect(
+      client.watchMailbox('ya29', { topicName: 'projects/peepo/topics/gmail' }),
+    ).resolves.toEqual({
+      historyId: '999',
+      expiration: new Date(1431990098200),
+    });
+    expect(bodies[0]).toEqual({
+      topicName: 'projects/peepo/topics/gmail',
+      labelIds: [],
+    });
+  });
+
+  it('stops a mailbox watch', async () => {
+    const urls: string[] = [];
+    const client = createGoogleClient({
+      clientId: 'client',
+      clientSecret: 'secret',
+      fetch: async (input) => {
+        urls.push(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+        );
+        return jsonResponse(200, {});
+      },
+    });
+    await expect(client.stopMailbox('ya29')).resolves.toBeUndefined();
+    expect(urls[0]).toContain('/users/me/stop');
+  });
 });

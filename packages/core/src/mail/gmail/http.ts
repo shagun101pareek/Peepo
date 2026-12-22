@@ -27,6 +27,22 @@ export async function postForm(
   });
 }
 
+export async function postJson(
+  fetchImpl: typeof fetch,
+  url: string,
+  accessToken: string,
+  body: unknown,
+): Promise<{ status: number; json: unknown }> {
+  return requestJson(fetchImpl, url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+}
+
 export function throwIfNotOk(status: number, json: unknown): void {
   if (status === 200) return;
   throw new GoogleApiError(classifyGoogleFailure(status, json), status);

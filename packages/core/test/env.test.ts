@@ -185,6 +185,8 @@ describe('api env', () => {
       APP_ORIGIN: 'https://app.example.com',
       COOKIE_SECURE: 'true',
       ...productionSecrets,
+      GMAIL_PUSH_AUDIENCE: 'https://api.example.com/webhooks/gmail',
+      GMAIL_PUSH_SERVICE_ACCOUNT: 'gmail-push@peepo.iam.gserviceaccount.com',
     };
 
     it('accepts a secure production config', () => {
@@ -226,6 +228,16 @@ describe('api env', () => {
       expect(problems.join('\n')).not.toContain(DEV_TOKEN_ENC_KEY_V1);
       expect(problems.join('\n')).not.toContain(DEV_OAUTH_COOKIE_SECRET);
     });
+
+    it('requires Pub/Sub webhook settings in production', () => {
+      const { GMAIL_PUSH_AUDIENCE, GMAIL_PUSH_SERVICE_ACCOUNT, ...without } = prod;
+      expect(GMAIL_PUSH_AUDIENCE).toBeDefined();
+      expect(GMAIL_PUSH_SERVICE_ACCOUNT).toBeDefined();
+      expect(problemsOf(() => loadEnv(apiEnvSchema, without)).sort()).toEqual([
+        'GMAIL_PUSH_AUDIENCE: is required in production',
+        'GMAIL_PUSH_SERVICE_ACCOUNT: is required in production',
+      ]);
+    });
   });
 });
 
@@ -242,6 +254,20 @@ describe('worker env', () => {
     expect(env.REDIS_URL).toBe('rediss://cache.internal:6380');
     expect(env.BACKFILL_DAYS).toBe(60);
     expect(env.BACKFILL_MODE).toBe('full');
+  });
+
+  it('requires GMAIL_PUBSUB_TOPIC in production', () => {
+    const problems = problemsOf(() =>
+      loadEnv(workerEnvSchema, {
+        NODE_ENV: 'production',
+        DATABASE_URL: validDev.DATABASE_URL,
+        REDIS_URL: validDev.REDIS_URL,
+        GOOGLE_CLIENT_ID: 'prod-client-id',
+        GOOGLE_CLIENT_SECRET: 'prod-client-secret',
+        TOKEN_ENC_KEY_V1: keyOf(0x33),
+      }),
+    );
+    expect(problems).toContain('GMAIL_PUBSUB_TOPIC: is required in production');
   });
 });
 
