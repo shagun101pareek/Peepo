@@ -70,6 +70,9 @@ class FakeGmail implements GoogleClient {
     if (result instanceof GoogleApiError) throw result;
     return result;
   }
+  getMessageContent(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
   async revoke(): Promise<void> {
     return;
   }

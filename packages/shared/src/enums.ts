@@ -79,6 +79,9 @@ export const EmploymentType = z.enum([
 ]);
 export type EmploymentType = z.infer<typeof EmploymentType>;
 
+export const InterviewFormat = z.enum(['PHONE', 'VIDEO', 'ONSITE', 'UNKNOWN']);
+export type InterviewFormat = z.infer<typeof InterviewFormat>;
+
 export const ApplicationSource = z.enum([
   'LINKEDIN',
   'INDEED',

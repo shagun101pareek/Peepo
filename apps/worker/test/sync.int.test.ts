@@ -72,6 +72,9 @@ class FakeGmail implements GoogleClient {
     if (result === undefined) throw new GoogleApiError('not_found', 404);
     return result;
   }
+  getMessageContent(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
   async listHistory(
     _accessToken: string,
     input: { startHistoryId: string; pageToken?: string | null },
