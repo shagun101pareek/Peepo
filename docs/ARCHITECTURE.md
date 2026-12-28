@@ -3,8 +3,8 @@
 > Status: **Phase 0 approved; baseline decisions recorded in [§19](#19-agreed-baseline-decision-log)** (2026-12-11).
 > The product brief remains the source of truth for *what* to build. This document is the agreed baseline for *how*.
 > Changing a decision in §19 means editing it there, with the date and the reason.
-> Implemented so far: Phase 1 (foundation), Phase 2 (Google sign-in and Gmail connect), Phase 3A (historical Gmail import), and Phase 3B (watch, Pub/Sub webhook, and live history sync).
-> See [phases/PHASE-1.md](phases/PHASE-1.md), [phases/PHASE-2.md](phases/PHASE-2.md), [phases/PHASE-3A.md](phases/PHASE-3A.md), and [phases/PHASE-3B.md](phases/PHASE-3B.md).
+> Implemented so far: Phase 1 (foundation), Phase 2 (Google sign-in and Gmail connect), Phase 3A (historical Gmail import), Phase 3B (watch, Pub/Sub webhook, and live history sync), Phase 4 M1 (in-memory Gmail content retrieval), and Phase 4 M2 (extraction schemas, grounding and date validation), and Phase 4 M3 (AI client and provider integration).
+> See [phases/PHASE-1.md](phases/PHASE-1.md), [phases/PHASE-2.md](phases/PHASE-2.md), [phases/PHASE-3A.md](phases/PHASE-3A.md), [phases/PHASE-3B.md](phases/PHASE-3B.md), and [phases/PHASE-4.md](phases/PHASE-4.md).
 > Phase plans: [docs/phases/](phases/).
 
 Contents

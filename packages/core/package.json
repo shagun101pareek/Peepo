@@ -12,10 +12,14 @@
   "dependencies": {
     "@peepo/shared": "workspace:*",
     "google-auth-library": "11.4.1",
+    "html-to-text": "10.0.1",
     "pino": "10.4.0",
     "zod": "4.6.7"
   },
   "files": [
     "src"
-  ]
+  ],
+  "devDependencies": {
+    "@types/html-to-text": "9.0.4"
+  }
 }

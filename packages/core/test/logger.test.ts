@@ -45,6 +45,11 @@ describe('logger redaction', () => {
         },
       },
       mailbox: { emailAddress: SECRETS.emailAddress },
+      content: {
+        cleanedText: 'full cleaned body must not appear',
+        payload: { mimeType: 'text/plain', body: { data: 'c2VjcmV0' } },
+        calendar: { summary: 'secret interview' },
+      },
       tokens: {
         access_token: SECRETS.bearer,
         refresh_token: SECRETS.refresh,
@@ -61,6 +66,8 @@ describe('logger redaction', () => {
     });
     const out = output();
     for (const secret of Object.values(SECRETS)) expect(out).not.toContain(secret);
+    expect(out).not.toContain('full cleaned body must not appear');
+    expect(out).not.toContain('secret interview');
     expect(out).toContain(REDACT_CENSOR);
   });
 
