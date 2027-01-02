@@ -19,6 +19,7 @@ import {
 } from '@peepo/core';
 import type { Db } from '@peepo/db';
 import { enqueueStableJob } from '../enqueue.ts';
+import { enqueuePendingEmailJobs } from './catch-up.ts';
 import { parsePayload } from '../queues.ts';
 import {
   MAILBOX_LEASE_MS,
@@ -179,6 +180,7 @@ async function syncFromCursor(
         lastErrorCode: null,
       },
     });
+    await enqueuePendingEmailJobs(deps.db, deps.emailProcess, mailbox.id);
     await reenqueueIfRequested(deps, mailbox.id);
     return;
   }
@@ -229,6 +231,7 @@ async function recoverExpiredCursor(
       lastErrorCode: null,
     },
   });
+  await enqueuePendingEmailJobs(deps.db, deps.emailProcess, mailbox.id);
   await reenqueueIfRequested(deps, mailbox.id);
 }
 
@@ -252,8 +255,7 @@ async function insertListedMessages(
     where: {
       mailboxId: mailbox.id,
       providerMessageId: { in: messages.map((m) => m.id) },
-      subject: null,
-      status: 'PENDING',
+      status: { in: ['PENDING', 'PROCESSING'] },
     },
     select: { id: true },
   });
@@ -280,7 +282,7 @@ async function markDeletedPending(db: Db, mailboxId: string, providerIds: string
     where: {
       mailboxId,
       providerMessageId: { in: providerIds },
-      status: 'PENDING',
+      status: { in: ['PENDING', 'PROCESSING'] },
       subject: null,
       fromAddress: null,
       snippet: null,

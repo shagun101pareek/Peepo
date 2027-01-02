@@ -7,6 +7,7 @@ import {
 } from '../../auth/google-url.ts';
 import { readGoogleIdentity, type GoogleIdentity } from '../../auth/identity.ts';
 import { GoogleApiError } from '../google-error.ts';
+import { readMessageContent, type GmailMessageContent } from './content.ts';
 import { postForm, postJson, requestJson, throwIfNotOk } from './http.ts';
 import {
   GMAIL_HISTORY_TYPES,
@@ -41,6 +42,11 @@ export interface GoogleClient {
     input: { q: string; pageToken?: string | null; maxResults?: number },
   ): Promise<GmailListResult>;
   getMessageMetadata(accessToken: string, messageId: string): Promise<GmailMessageMetadata>;
+  /**
+   * Fetches `messages.get(format=full)` and returns cleaned in-memory content.
+   * The raw MIME payload is discarded before this method returns.
+   */
+  getMessageContent(accessToken: string, messageId: string): Promise<GmailMessageContent>;
   listHistory(
     accessToken: string,
     input: { startHistoryId: string; pageToken?: string | null; maxResults?: number },
@@ -156,6 +162,17 @@ export function createGoogleClient(options: {
       );
       throwIfNotOk(status, json);
       return readMessageMetadata(json);
+    },
+
+    async getMessageContent(accessToken, messageId) {
+      const params = new URLSearchParams({ format: 'full' });
+      const { status, json } = await requestJson(
+        fetchImpl,
+        `${GMAIL_API}/messages/${encodeURIComponent(messageId)}?${params.toString()}`,
+        { headers: bearer(accessToken) },
+      );
+      throwIfNotOk(status, json);
+      return readMessageContent(json);
     },
 
     async listHistory(accessToken, input) {

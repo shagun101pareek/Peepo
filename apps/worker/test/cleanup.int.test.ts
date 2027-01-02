@@ -55,15 +55,67 @@ afterAll(() => db.$disconnect());
 describe('runCleanup (database)', () => {
   it('deletes only expired sessions, and is idempotent', async () => {
     const { live } = await seed();
-    expect(await runCleanup(db)).toEqual({ expiredSessionsDeleted: 1 });
+    expect(await runCleanup(db)).toEqual({ expiredSessionsDeleted: 1, ignoredEmailsDeleted: 0 });
     expect(await sessionIds()).toEqual([live.id]);
-    expect(await runCleanup(db)).toEqual({ expiredSessionsDeleted: 0 });
+    expect(await runCleanup(db)).toEqual({ expiredSessionsDeleted: 0, ignoredEmailsDeleted: 0 });
     expect(await sessionIds()).toEqual([live.id]);
   });
 
   it('treats a session expiring exactly now as expired', async () => {
     const { live } = await seed();
-    expect(await runCleanup(db, live.expiresAt)).toEqual({ expiredSessionsDeleted: 2 });
+    expect(await runCleanup(db, live.expiresAt)).toEqual({
+      expiredSessionsDeleted: 2,
+      ignoredEmailsDeleted: 0,
+    });
+  });
+
+  it('deletes IGNORED emails older than 30 days and keeps recent or recruitment rows', async () => {
+    const user = await db.user.create({
+      data: { email: `u-${randomUUID()}@test.invalid`, googleSubject: randomUUID() },
+    });
+    const mailbox = await db.mailboxConnection.create({
+      data: {
+        userId: user.id,
+        provider: 'GMAIL',
+        emailAddress: `ada-${randomUUID().slice(0, 8)}@gmail.com`,
+        status: 'ACTIVE',
+        scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+      },
+    });
+    const now = new Date('2026-06-01T00:00:00.000Z');
+    const old = new Date(now.getTime() - 31 * 24 * 60 * 60 * 1000);
+    const recent = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
+    const email = (providerMessageId: string, status: 'IGNORED' | 'EXTRACTED', processedAt: Date) =>
+      db.emailMessage.create({
+        data: {
+          userId: user.id,
+          mailboxId: mailbox.id,
+          providerMessageId,
+          providerThreadId: `t-${providerMessageId}`,
+          status,
+          processedAt,
+        },
+      });
+    const staleIgnored = await email('old-ignored', 'IGNORED', old);
+    const freshIgnored = await email('new-ignored', 'IGNORED', recent);
+    const extracted = await email('kept-extracted', 'EXTRACTED', old);
+
+    expect(await runCleanup(db, now)).toEqual({
+      expiredSessionsDeleted: 0,
+      ignoredEmailsDeleted: 1,
+    });
+    const remaining = (
+      await db.emailMessage.findMany({
+        where: { mailboxId: mailbox.id },
+        select: { id: true },
+      })
+    ).map((row) => row.id);
+    expect(remaining.sort()).toEqual([freshIgnored.id, extracted.id].sort());
+    expect(remaining).not.toContain(staleIgnored.id);
+    expect(await runCleanup(db, now)).toEqual({
+      expiredSessionsDeleted: 0,
+      ignoredEmailsDeleted: 0,
+    });
   });
 });
 
@@ -90,9 +142,15 @@ describe('cleanup job through BullMQ and Redis', () => {
   it('processes a cleanup job end to end; running it twice gives the same result', async () => {
     const { live } = await seed();
     const first = await runtime.queues.cleanup.add(QUEUES.cleanup.name, {});
-    expect(await first.waitUntilFinished(events, 10_000)).toEqual({ expiredSessionsDeleted: 1 });
+    expect(await first.waitUntilFinished(events, 10_000)).toEqual({
+      expiredSessionsDeleted: 1,
+      ignoredEmailsDeleted: 0,
+    });
     const second = await runtime.queues.cleanup.add(QUEUES.cleanup.name, {});
-    expect(await second.waitUntilFinished(events, 10_000)).toEqual({ expiredSessionsDeleted: 0 });
+    expect(await second.waitUntilFinished(events, 10_000)).toEqual({
+      expiredSessionsDeleted: 0,
+      ignoredEmailsDeleted: 0,
+    });
     expect(await sessionIds()).toEqual([live.id]);
   });
 

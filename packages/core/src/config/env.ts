@@ -61,6 +61,18 @@ const pubsubTopic = z.string().regex(/^projects\/[a-z0-9-]+\/topics\/[A-Za-z][A-
 
 const httpsOrHttpUrl = z.url({ protocol: /^https?$/ });
 
+const openaiApiKey = z
+  .string()
+  .min(8)
+  .max(256)
+  .refine((value) => !/\s/.test(value), { error: 'must not contain whitespace' });
+
+const openaiModel = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine((value) => !/\s/.test(value), { error: 'must not contain whitespace' });
+
 const serviceAccountEmail = z
   .email()
   .max(256)
@@ -172,9 +184,25 @@ export const workerEnvSchema = z
     GMAIL_PUBSUB_TOPIC: pubsubTopic.optional(),
     /** Sweep interval override. Defaults: 60s in development/test, 15 min in production. */
     SYNC_SWEEP_EVERY_MS: z.coerce.number().int().min(5_000).max(3_600_000).optional(),
+    /**
+     * `fake` is the default for local development and tests.
+     * Selecting `openai` requires `OPENAI_API_KEY` in every environment, including production.
+     */
+    AI_PROVIDER: z.enum(['openai', 'fake']).default('fake'),
+    OPENAI_API_KEY: openaiApiKey.optional(),
+    OPENAI_BASE_URL: httpsOrHttpUrl.default('https://api.openai.com/v1'),
+    OPENAI_TRIAGE_MODEL: openaiModel.default('gpt-5-nano'),
+    OPENAI_EXTRACT_MODEL: openaiModel.default('gpt-5-mini'),
   })
   .superRefine((env, ctx) => {
     refineTokenKeys(env, ctx);
+    if (env.AI_PROVIDER === 'openai' && env.OPENAI_API_KEY === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OPENAI_API_KEY'],
+        message: 'is required when AI_PROVIDER is openai',
+      });
+    }
     if (env.NODE_ENV !== 'production') return;
     rejectDevPlaceholders(env, ctx, false);
     if (env.GMAIL_PUBSUB_TOPIC === undefined) {

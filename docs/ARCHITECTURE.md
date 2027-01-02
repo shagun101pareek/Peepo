@@ -341,6 +341,7 @@ store metadata (from, to, subject, snippet, receivedAt)
       attach event | create application + event | create MatchReview | store as unattached
       recompute derived columns; upsert contacts
       mark row PROCESSED / NEEDS_REVIEW with category + extraction
+      Extraction NEEDS_REVIEW is not matched. Catch-up re-enqueues EXTRACTED rows.
 ```
 - The body is decoded from MIME, HTML is converted to text, quoted replies and signatures are stripped, and the text is truncated.
   It lives **in memory only** for the length of the job.
@@ -657,7 +658,7 @@ Each phase ends with passing typecheck, lint and tests, plus a short demo. Nothi
 | **1** | Foundation: see [phases/PHASE-1.md](phases/PHASE-1.md) | Defined in the phase plan |
 | **2** | Google sign-in, sessions, Gmail connect/disconnect/revoke, token encryption | You can sign in and connect a Gmail account; tokens are encrypted in the DB |
 | **3** | Watch + Pub/Sub webhook + history sync + checkpoint-expiry resync + backfill + watch renewal + sweep. Emails ingested as metadata-only rows | New emails appear as EmailMessage rows within seconds (prod) or ≤60s (dev) |
-| **4** | Triage + extraction + Zod + grounding + labeled fixture set and eval script | The eval reports precision/recall per category |
+| **4** | Triage + extraction + Zod + grounding + labeled fixture set and eval script | The eval reports precision/recall per category. Matching stays in Phase 5 |
 | **5** | Matching engine + status derivation (heavily unit-tested) + persistence + review queue + merge/move | Every §12 case has a passing test |
 | **6** | Dashboard: overview, applications table + filters, application detail + timeline, review queue, manual add/edit/status | End-to-end: apply → email → row appears |
 | **7** | Follow-ups + analytics | Metrics match the §10 definitions on fixture data |

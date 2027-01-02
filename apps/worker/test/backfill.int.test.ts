@@ -70,6 +70,9 @@ class FakeGmail implements GoogleClient {
     if (result instanceof GoogleApiError) throw result;
     return result;
   }
+  getMessageContent(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
   async revoke(): Promise<void> {
     return;
   }
@@ -227,14 +230,13 @@ describe('mailbox backfill + email-process', () => {
 
     await waitFor(async () => {
       const pending = await db.emailMessage.count({
-        where: { mailboxId: mailbox.id, subject: null, status: 'PENDING' },
+        where: { mailboxId: mailbox.id, status: { in: ['PENDING', 'PROCESSING'] } },
       });
       return pending === 0;
     }, 15_000);
 
     const filled = await db.emailMessage.findMany({ where: { mailboxId: mailbox.id } });
-    expect(filled.every((e) => e.subject !== null)).toBe(true);
-    expect(filled.every((e) => e.status === 'PENDING')).toBe(true);
+    expect(filled.every((e) => e.status === 'IGNORED')).toBe(true);
   }, 30_000);
 
   it('resumes from a stored page token without duplicating', async () => {
@@ -455,8 +457,8 @@ describe('mailbox backfill + email-process', () => {
     );
     await job.waitUntilFinished(emailEvents, 15_000);
     const updated = await db.emailMessage.findUniqueOrThrow({ where: { id: row.id } });
-    expect(updated.subject).toBe('Retry me');
-    expect(updated.status).toBe('PENDING');
+    expect(updated.status).toBe('IGNORED');
+    expect(updated.lastErrorCode).toBe('not_relevant');
     expect(calls).toBeGreaterThanOrEqual(2);
   }, 20_000);
 });

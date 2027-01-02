@@ -105,6 +105,10 @@ class FakeGoogle implements GoogleClient {
     return Promise.reject(new GoogleApiError('permanent', 500));
   }
 
+  getMessageContent(): Promise<never> {
+    return Promise.reject(new GoogleApiError('permanent', 500));
+  }
+
   listHistory(): Promise<never> {
     return Promise.reject(new GoogleApiError('permanent', 500));
   }

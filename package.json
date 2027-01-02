@@ -23,6 +23,7 @@
     "typecheck": "pnpm --recursive --if-present run typecheck",
     "test": "pnpm --recursive --if-present run test",
     "test:int": "pnpm --recursive --workspace-concurrency=1 --if-present run test:int",
+    "eval": "pnpm --filter @peepo/core run eval",
     "db:generate": "pnpm --filter @peepo/db run generate",
     "db:migrate": "pnpm --filter @peepo/db run migrate:deploy",
     "db:migrate:dev": "pnpm --filter @peepo/db run migrate:dev",

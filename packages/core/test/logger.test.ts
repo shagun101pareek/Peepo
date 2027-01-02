@@ -45,6 +45,11 @@ describe('logger redaction', () => {
         },
       },
       mailbox: { emailAddress: SECRETS.emailAddress },
+      content: {
+        cleanedText: 'full cleaned body must not appear',
+        payload: { mimeType: 'text/plain', body: { data: 'c2VjcmV0' } },
+        calendar: { summary: 'secret interview' },
+      },
       tokens: {
         access_token: SECRETS.bearer,
         refresh_token: SECRETS.refresh,
@@ -58,9 +63,22 @@ describe('logger redaction', () => {
       TOKEN_ENC_KEY_V1: 'encryption-key-secret',
       OAUTH_COOKIE_SECRET: 'oauth-cookie-key-secret',
       GOOGLE_CLIENT_SECRET: 'google-client-secret-value',
+      OPENAI_API_KEY: 'sk-openai-secret-key',
+      openaiApiKey: 'sk-openai-secret-key',
+      prompt: 'classify this secret email body',
+      bodyText: 'full extracted body must not appear',
+      modelResponse: '{"company":"SecretCorp"}',
+      refusal: 'I cannot process this email',
     });
     const out = output();
     for (const secret of Object.values(SECRETS)) expect(out).not.toContain(secret);
+    expect(out).not.toContain('full cleaned body must not appear');
+    expect(out).not.toContain('secret interview');
+    expect(out).not.toContain('sk-openai-secret-key');
+    expect(out).not.toContain('classify this secret email body');
+    expect(out).not.toContain('full extracted body must not appear');
+    expect(out).not.toContain('SecretCorp');
+    expect(out).not.toContain('I cannot process this email');
     expect(out).toContain(REDACT_CENSOR);
   });
 

@@ -134,8 +134,9 @@ enum EmailProcessingStatus {
   PENDING
   PROCESSING
   IGNORED // filtered or classified NOT_RELEVANT
+  EXTRACTED // structured extraction stored; matching is a later step
   PROCESSED // event attached / application created / stored as unattached recruitment email
-  NEEDS_REVIEW // ambiguous match: see MatchReview
+  NEEDS_REVIEW // uncertain extraction, or later an ambiguous match
   FAILED // permanent failure or retries exhausted
 }
 

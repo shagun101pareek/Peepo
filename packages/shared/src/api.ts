@@ -38,6 +38,34 @@ export function paginated<T extends z.ZodType>(item: T) {
   });
 }
 
+export const ResolveReviewRequest = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('ATTACH'), applicationId: z.uuid() }).strict(),
+  z.object({ action: z.literal('CREATE') }).strict(),
+  z.object({ action: z.literal('DISMISS') }).strict(),
+]);
+export type ResolveReviewRequest = z.infer<typeof ResolveReviewRequest>;
+
+export const MergeApplicationRequest = z
+  .object({
+    sourceApplicationId: z.uuid(),
+  })
+  .strict();
+export type MergeApplicationRequest = z.infer<typeof MergeApplicationRequest>;
+
+export const MoveEventRequest = z
+  .object({
+    targetApplicationId: z.uuid().nullable(),
+  })
+  .strict();
+export type MoveEventRequest = z.infer<typeof MoveEventRequest>;
+
+export const ReviewListQuery = z
+  .object({
+    status: z.enum(['PENDING', 'ATTACHED', 'CREATED_NEW', 'DISMISSED']).default('PENDING'),
+  })
+  .strict();
+export type ReviewListQuery = z.infer<typeof ReviewListQuery>;
+
 /** GET /api/v1/meta: deployment identity, used to verify the same-origin proxy path. */
 export const MetaResponse = z.object({
   service: z.literal('api'),

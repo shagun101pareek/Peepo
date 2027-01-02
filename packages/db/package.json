@@ -16,6 +16,7 @@
     "migrate:drift": "prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code"
   },
   "dependencies": {
+    "@peepo/core": "workspace:*",
     "@peepo/shared": "workspace:*",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",

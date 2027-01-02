@@ -4,3 +4,7 @@ export * from './queries.ts';
 export * from './headers.ts';
 export * from './client.ts';
 export * from './history.ts';
+export * from './calendar.ts';
+export * from './clean.ts';
+export * from './mime.ts';
+export * from './content.ts';

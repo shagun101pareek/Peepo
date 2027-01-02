@@ -7,7 +7,7 @@ import {
   workerEnvSchema,
 } from '@peepo/core';
 import { createPrismaClient } from '@peepo/db';
-import { createWorkerRuntime, googleFromEnv, tokenKeyringFromEnv } from './runtime.ts';
+import { aiFromEnv, createWorkerRuntime, googleFromEnv, tokenKeyringFromEnv } from './runtime.ts';
 
 function loadConfig() {
   try {
@@ -26,11 +26,14 @@ function loadConfig() {
 const env = loadConfig();
 const logger = createLogger({ level: env.LOG_LEVEL, service: 'worker' });
 const db = createPrismaClient({ databaseUrl: env.DATABASE_URL, maxConnections: 5 });
+const ai = aiFromEnv(env);
 const runtime = createWorkerRuntime({
   db,
   logger,
   redisUrl: env.REDIS_URL,
   google: googleFromEnv(env),
+  ai: ai.ai,
+  extractModel: ai.extractModel,
   tokenKeys: tokenKeyringFromEnv(env),
   backfillMode: env.BACKFILL_MODE,
   pubsubTopic: env.GMAIL_PUBSUB_TOPIC,

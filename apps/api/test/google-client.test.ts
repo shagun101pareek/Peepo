@@ -137,6 +137,41 @@ describe('Google HTTP client', () => {
     expect(calls[1]).toContain('format=metadata');
   });
 
+  it('fetches format=full and returns cleaned in-memory content without the raw payload', async () => {
+    const secret = 'Please join the interview on Thursday.';
+    const calls: string[] = [];
+    const client = createGoogleClient({
+      clientId: 'client',
+      clientSecret: 'secret',
+      fetch: async (input) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        calls.push(url);
+        return jsonResponse(200, {
+          id: 'm1',
+          threadId: 't1',
+          labelIds: ['INBOX'],
+          payload: {
+            mimeType: 'text/plain',
+            body: { data: Buffer.from(secret, 'utf8').toString('base64url') },
+          },
+        });
+      },
+    });
+    const content = await client.getMessageContent('ya29', 'm1');
+    expect(calls[0]).toContain('/messages/m1?format=full');
+    expect(content).toEqual({
+      id: 'm1',
+      threadId: 't1',
+      labelIds: ['INBOX'],
+      text: secret,
+      truncated: false,
+      calendar: null,
+    });
+    expect(content).not.toHaveProperty('payload');
+    expect(JSON.stringify(content)).not.toContain('mimeType');
+  });
+
   it('requests history.list with typed historyTypes and parses the verified response fields', async () => {
     const calls: string[] = [];
     const client = createGoogleClient({

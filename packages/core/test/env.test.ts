@@ -254,6 +254,74 @@ describe('worker env', () => {
     expect(env.REDIS_URL).toBe('rediss://cache.internal:6380');
     expect(env.BACKFILL_DAYS).toBe(60);
     expect(env.BACKFILL_MODE).toBe('full');
+    expect(env.AI_PROVIDER).toBe('fake');
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    expect(env.OPENAI_BASE_URL).toBe('https://api.openai.com/v1');
+    expect(env.OPENAI_TRIAGE_MODEL).toBe('gpt-5-nano');
+    expect(env.OPENAI_EXTRACT_MODEL).toBe('gpt-5-mini');
+  });
+
+  it('allows the fake provider without an API key and requires a key for OpenAI', () => {
+    const base = {
+      NODE_ENV: 'test',
+      DATABASE_URL: validDev.DATABASE_URL,
+      REDIS_URL: validDev.REDIS_URL,
+      GOOGLE_CLIENT_ID: DEV_GOOGLE_CLIENT_ID,
+      GOOGLE_CLIENT_SECRET: DEV_GOOGLE_CLIENT_SECRET,
+      TOKEN_ENC_KEY_V1: DEV_TOKEN_ENC_KEY_V1,
+    };
+    expect(loadEnv(workerEnvSchema, { ...base, AI_PROVIDER: 'fake' }).AI_PROVIDER).toBe('fake');
+    expect(
+      problemsOf(() => loadEnv(workerEnvSchema, { ...base, AI_PROVIDER: 'openai' })),
+    ).toContain('OPENAI_API_KEY: is required when AI_PROVIDER is openai');
+    expect(
+      loadEnv(workerEnvSchema, {
+        ...base,
+        AI_PROVIDER: 'openai',
+        OPENAI_API_KEY: 'sk-test-openai-key',
+        OPENAI_BASE_URL: 'https://example.openai.azure.com/v1',
+        OPENAI_TRIAGE_MODEL: 'custom-triage',
+        OPENAI_EXTRACT_MODEL: 'custom-extract',
+      }),
+    ).toMatchObject({
+      OPENAI_TRIAGE_MODEL: 'custom-triage',
+      OPENAI_EXTRACT_MODEL: 'custom-extract',
+      OPENAI_BASE_URL: 'https://example.openai.azure.com/v1',
+    });
+  });
+
+  it('rejects a missing OpenAI key in production when OpenAI is selected', () => {
+    const problems = problemsOf(() =>
+      loadEnv(workerEnvSchema, {
+        NODE_ENV: 'production',
+        DATABASE_URL: validDev.DATABASE_URL,
+        REDIS_URL: validDev.REDIS_URL,
+        GOOGLE_CLIENT_ID: 'prod-client-id',
+        GOOGLE_CLIENT_SECRET: 'prod-client-secret',
+        TOKEN_ENC_KEY_V1: keyOf(0x33),
+        GMAIL_PUBSUB_TOPIC: 'projects/peepo/topics/gmail',
+        AI_PROVIDER: 'openai',
+      }),
+    );
+    expect(problems).toContain('OPENAI_API_KEY: is required when AI_PROVIDER is openai');
+  });
+
+  it('never echoes the OpenAI API key in env errors', () => {
+    const secret = 'sk-super-secret-openai-key-value';
+    const problems = problemsOf(() =>
+      loadEnv(workerEnvSchema, {
+        NODE_ENV: 'test',
+        DATABASE_URL: validDev.DATABASE_URL,
+        REDIS_URL: validDev.REDIS_URL,
+        GOOGLE_CLIENT_ID: DEV_GOOGLE_CLIENT_ID,
+        GOOGLE_CLIENT_SECRET: DEV_GOOGLE_CLIENT_SECRET,
+        TOKEN_ENC_KEY_V1: DEV_TOKEN_ENC_KEY_V1,
+        AI_PROVIDER: 'openai',
+        OPENAI_API_KEY: `${secret} with spaces`,
+      }),
+    );
+    expect(problems.join('\n')).toContain('OPENAI_API_KEY');
+    expect(problems.join('\n')).not.toContain(secret);
   });
 
   it('requires GMAIL_PUBSUB_TOPIC in production', () => {

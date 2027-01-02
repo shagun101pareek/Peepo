@@ -3,6 +3,7 @@ import { QUEUES, SYNC_JOB_OPTIONS, mailboxSyncJobId, type Logger } from '@peepo/
 import type { Db } from '@peepo/db';
 import { enqueueStableJob } from '../enqueue.ts';
 import { parsePayload } from '../queues.ts';
+import { enqueuePendingEmailsForActiveMailboxes } from './catch-up.ts';
 
 const STALE_SYNC_MS = 15 * 60_000;
 
@@ -13,12 +14,17 @@ export interface SweepDeps {
   mailboxSync: Queue;
 }
 
-export function syncSweepProcessor(deps: SweepDeps) {
+export interface SweepProcessorDeps extends SweepDeps {
+  emailProcess: Queue;
+}
+
+export function syncSweepProcessor(deps: SweepProcessorDeps) {
   return async (job: Job) => {
     parsePayload(QUEUES.syncSweep.payload, job);
     const enqueued = await sweepMailboxes(deps);
-    deps.logger.info({ enqueued }, 'sync sweep done');
-    return { enqueued };
+    const emails = await enqueuePendingEmailsForActiveMailboxes(deps.db, deps.emailProcess);
+    deps.logger.info({ enqueued, emails }, 'sync sweep done');
+    return { enqueued, emails };
   };
 }
 

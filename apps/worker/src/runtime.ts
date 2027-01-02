@@ -1,8 +1,10 @@
 import { Queue, Worker, type ConnectionOptions } from 'bullmq';
 import {
+  createAiClient,
   createGoogleClient,
   createTokenKeyring,
   toLoggableError,
+  type AiClient,
   type GoogleClient,
   type Logger,
   type TokenKeyring,
@@ -10,7 +12,8 @@ import {
 import type { Db } from '@peepo/db';
 import { backfillProcessor } from './jobs/backfill.ts';
 import { cleanupProcessor } from './jobs/cleanup.ts';
-import { emailProcessProcessor } from './jobs/process-email.ts';
+import { enqueuePendingEmailsForActiveMailboxes } from './jobs/catch-up.ts';
+import { emailProcessProcessor, markEmailProcessFailed } from './jobs/process-email.ts';
 import { syncSweepProcessor } from './jobs/sweep.ts';
 import { mailboxSyncProcessor } from './jobs/sync.ts';
 import { watchRenewProcessor } from './jobs/watch.ts';
@@ -28,6 +31,8 @@ export interface RuntimeDeps {
   redisUrl: string;
   prefix?: string;
   google: GoogleClient;
+  ai?: AiClient;
+  extractModel?: string;
   tokenKeys: TokenKeyring;
   backfillMode: 'full' | 'priority';
   pubsubTopic?: string;
@@ -57,6 +62,8 @@ export function createWorkerRuntime({
   redisUrl,
   prefix = DEFAULT_QUEUE_PREFIX,
   google,
+  ai = createAiClient({ provider: 'fake' }),
+  extractModel = 'fake',
   tokenKeys,
   backfillMode,
   pubsubTopic,
@@ -96,7 +103,7 @@ export function createWorkerRuntime({
     defaultJobOptions: DEFAULT_JOB_OPTIONS,
   });
 
-  const shared = { db, google, tokenKeys, logger, now, pubsubTopic };
+  const shared = { db, google, ai, extractModel, tokenKeys, logger, now, pubsubTopic };
 
   const cleanupWorker = new Worker(QUEUES.cleanup.name, cleanupProcessor(db, logger), {
     connection,
@@ -149,7 +156,13 @@ export function createWorkerRuntime({
   });
   const sweepWorker = new Worker(
     QUEUES.syncSweep.name,
-    syncSweepProcessor({ db, logger, now, mailboxSync: mailboxSyncQueue }),
+    syncSweepProcessor({
+      db,
+      logger,
+      now,
+      mailboxSync: mailboxSyncQueue,
+      emailProcess: emailProcessQueue,
+    }),
     {
       connection,
       prefix,
@@ -177,6 +190,19 @@ export function createWorkerRuntime({
         },
         'job failed',
       );
+      if (worker.name !== QUEUES.emailProcess.name || job === undefined) return;
+      const attempts = job.opts.attempts ?? 1;
+      if (job.attemptsMade < attempts) return;
+      const payload = QUEUES.emailProcess.payload.safeParse(job.data);
+      if (!payload.success) return;
+      void markEmailProcessFailed(
+        db,
+        payload.data.emailMessageId,
+        'retries_exhausted',
+        now(),
+      ).catch((markErr: unknown) => {
+        logger.error({ err: toLoggableError(markErr) }, 'failed to mark email FAILED');
+      });
     });
     worker.on('error', (err) => {
       logger.error({ queue: worker.name, err: toLoggableError(err) }, 'worker error');
@@ -215,6 +241,7 @@ export function createWorkerRuntime({
         void worker.run();
         await worker.waitUntilReady();
       }
+      await enqueuePendingEmailsForActiveMailboxes(db, emailProcessQueue);
     },
 
     async close() {
@@ -251,4 +278,23 @@ export function googleFromEnv(env: {
     clientId: env.GOOGLE_CLIENT_ID,
     clientSecret: env.GOOGLE_CLIENT_SECRET,
   });
+}
+
+export function aiFromEnv(env: {
+  AI_PROVIDER: 'openai' | 'fake';
+  OPENAI_API_KEY?: string;
+  OPENAI_BASE_URL: string;
+  OPENAI_TRIAGE_MODEL: string;
+  OPENAI_EXTRACT_MODEL: string;
+}): { ai: AiClient; extractModel: string } {
+  return {
+    ai: createAiClient({
+      provider: env.AI_PROVIDER,
+      apiKey: env.OPENAI_API_KEY,
+      baseUrl: env.OPENAI_BASE_URL,
+      triageModel: env.OPENAI_TRIAGE_MODEL,
+      extractModel: env.OPENAI_EXTRACT_MODEL,
+    }),
+    extractModel: env.AI_PROVIDER === 'fake' ? 'fake' : env.OPENAI_EXTRACT_MODEL,
+  };
 }

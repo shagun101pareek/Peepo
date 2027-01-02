@@ -72,6 +72,9 @@ class FakeGmail implements GoogleClient {
     if (result === undefined) throw new GoogleApiError('not_found', 404);
     return result;
   }
+  getMessageContent(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
   async listHistory(
     _accessToken: string,
     input: { startHistoryId: string; pageToken?: string | null },
@@ -263,7 +266,11 @@ describe('mailbox history sync', () => {
     await runSync(mailbox.id);
     await waitFor(async () => {
       const rows = await db.emailMessage.findMany({ where: { mailboxId: mailbox.id } });
-      return rows.filter((r) => r.subject !== null).length === 2;
+      return (
+        rows.filter(
+          (r) => r.status === 'IGNORED' || r.status === 'PROCESSED' || r.status === 'NEEDS_REVIEW',
+        ).length === 2
+      );
     }, 10_000);
 
     const ids = (
@@ -356,7 +363,11 @@ describe('mailbox history sync', () => {
       const live = await db.emailMessage.findFirst({
         where: { mailboxId: drained.id, providerMessageId: 'live-1' },
       });
-      return live?.subject !== null;
+      return (
+        live?.status === 'IGNORED' ||
+        live?.status === 'PROCESSED' ||
+        live?.status === 'NEEDS_REVIEW'
+      );
     }, 10_000);
     expect(
       (await db.mailboxConnection.findUniqueOrThrow({ where: { id: drained.id } })).syncCursor,

@@ -9,10 +9,12 @@ import { errorHandler, notFoundHandler } from './middleware/errors.ts';
 import { requestContext } from './middleware/request-context.ts';
 import { requireSameOrigin } from './middleware/same-origin.ts';
 import type { ApiQueues } from './queues.ts';
+import { applicationRouter } from './routes/applications.ts';
 import { authRouter, gmailConnectRouter, type AuthRouteDeps } from './routes/auth.ts';
 import { healthRouter } from './routes/health.ts';
 import { mailboxRouter } from './routes/mailboxes.ts';
 import { meRouter } from './routes/me.ts';
+import { reviewRouter } from './routes/reviews.ts';
 import { metaRouter } from './routes/meta.ts';
 import { gmailWebhookRouter } from './routes/webhooks.ts';
 import type { PubSubOidcVerifier } from './webhooks/oidc.ts';
@@ -116,6 +118,16 @@ export function createApp({
     mailboxRouter(mailboxDeps),
   );
   app.use('/api/v1/me', requireUser({ db, secure: env.COOKIE_SECURE, now: clock }), meRouter(db));
+  app.use(
+    '/api/v1/reviews',
+    requireUser({ db, secure: env.COOKIE_SECURE, now: clock }),
+    reviewRouter(db, clock),
+  );
+  app.use(
+    '/api/v1/applications',
+    requireUser({ db, secure: env.COOKIE_SECURE, now: clock }),
+    applicationRouter(db, clock),
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

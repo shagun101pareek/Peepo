@@ -3,7 +3,7 @@
 Tracks job applications automatically from a connected Gmail inbox.
 
 - Design and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (the agreed baseline is §19)
-- Current phase: [docs/phases/PHASE-3B.md](docs/phases/PHASE-3B.md) (real-time Gmail sync). Prior: [PHASE-3A.md](docs/phases/PHASE-3A.md), [PHASE-2.md](docs/phases/PHASE-2.md), [PHASE-1.md](docs/phases/PHASE-1.md)
+- Current phase: [docs/phases/PHASE-5.md](docs/phases/PHASE-5.md) (application matching). Prior: [PHASE-4.md](docs/phases/PHASE-4.md), [PHASE-3B.md](docs/phases/PHASE-3B.md), [PHASE-3A.md](docs/phases/PHASE-3A.md), [PHASE-2.md](docs/phases/PHASE-2.md), [PHASE-1.md](docs/phases/PHASE-1.md)
 - Google OAuth testing mode and the weekly reconnect: [docs/google-oauth-testing-mode.md](docs/google-oauth-testing-mode.md)
 - GitHub repository settings and branch protection: [docs/github-setup.md](docs/github-setup.md)
 
@@ -72,6 +72,7 @@ Open http://localhost:3000/status. It calls the API through the `/api` rewrite a
 | `pnpm typecheck`                  | TypeScript in every package                                                               |
 | `pnpm test`                       | unit tests (no services needed)                                                           |
 | `pnpm test:int`                   | integration tests against real Postgres and Redis (`TEST_DATABASE_URL`, `TEST_REDIS_URL`) |
+| `pnpm eval`                       | offline fixture evaluation; `EVAL_PROVIDER=openai` runs live model measurement            |
 | `pnpm build`                      | bundles api and worker (esbuild), builds web                                              |
 | `pnpm db:migrate`                 | apply migrations (`prisma migrate deploy`)                                                |
 | `pnpm db:migrate:dev`             | create a new migration after editing `schema.prisma`                                      |

@@ -43,6 +43,7 @@ jobs:
       - run: pnpm format:check
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm eval
       - name: Web production build
         run: pnpm --filter @peepo/web build
       - name: Dependency audit (production dependencies, high and critical)

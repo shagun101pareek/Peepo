@@ -21,6 +21,7 @@ import {
 } from '@peepo/core';
 import type { Db } from '@peepo/db';
 import { enqueueStableJob } from '../enqueue.ts';
+import { enqueuePendingEmailJobs } from './catch-up.ts';
 import { parsePayload } from '../queues.ts';
 
 const LEASE_MS = 2 * 60_000;
@@ -144,6 +145,12 @@ export async function runBackfill(
     }
 
     await completeBackfill(deps.db, mailboxId, deps.now());
+    await enqueuePendingEmailJobs(
+      deps.db,
+      deps.emailProcess,
+      mailboxId,
+      EMAIL_PROCESS_PRIORITY[pass],
+    );
     await enqueueStableJob(
       deps.mailboxSync,
       QUEUES.mailboxSync.name,
@@ -187,8 +194,9 @@ async function acquireLease(db: Db, mailboxId: string, now: Date): Promise<boole
 }
 
 /**
- * Inserts listed ids; returns row ids that still need metadata (subject null).
- * Unique constraint absorbs duplicates from pass B or retries.
+ * Inserts listed ids; returns row ids that are still PENDING or PROCESSING.
+ * Unique constraint absorbs duplicates from pass B or retries. Metadata-filled
+ * PENDING rows are included so catch-up can finish triage and extraction.
  */
 async function insertListedMessages(
   db: Db,
@@ -210,8 +218,7 @@ async function insertListedMessages(
     where: {
       mailboxId: mailbox.id,
       providerMessageId: { in: messages.map((m) => m.id) },
-      subject: null,
-      status: 'PENDING',
+      status: { in: ['PENDING', 'PROCESSING'] },
     },
     select: { id: true },
   });
